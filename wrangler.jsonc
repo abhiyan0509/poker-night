@@ -1,0 +1,12 @@
+{
+  // Cloudflare builds this repository from its top folder. This makes it run the online dealer in server/
+  // instead of a second copy of the website (which GitHub Pages already serves from docs/).
+  "name": "poker-night",
+  "main": "server/src/index.js",
+  "compatibility_date": "2026-01-01",
+  "workers_dev": true,
+  "durable_objects": { "bindings": [{ "name": "TABLE", "class_name": "Table" }] },
+  "migrations": [{ "tag": "v1", "new_sqlite_classes": ["Table"] }],
+  // Only the game's own website may use this server.
+  "vars": { "ALLOW": "https://abhiyan0509.github.io" }
+}
