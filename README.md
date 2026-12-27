@@ -7,7 +7,7 @@ No-Limit Texas Hold'em against computer players, with a coach. Plain web page, n
 - `src/spots.js` the famous situations. Daily challenge, skill rating and opponents that adapt are in `src/review.js`.
 - `src/app.js` screen, saving. `src/art.js` drawings. `src/sw.js` offline copy.
 - `node tools/build.js` makes `dist/web` (upload this) and `dist/Poker Night.html` (one file, open by double-click).
-- `server/` is the online dealer for tables with friends (see its README). Its address goes in `src/config.js`; while that is empty the Friends button is hidden. `node --test tests/server.test.mjs` checks it.
+- `server/` is the online dealer for tables with friends (see its README). Cloudflare builds it from `wrangler.jsonc` in the top folder on every push to main. Its address goes in `src/config.js`; while that is empty the Friends button is hidden. `node --test tests/server.test.mjs` checks it.
 - `docs/` is the live website (GitHub Pages): after a build, replace it with `dist/web` and keep `.nojekyll`.
 - `node --test tests/engine.test.js tests/review.test.js` checks the rules. `node tests/browser.test.js` plays the built game in a browser.
 
