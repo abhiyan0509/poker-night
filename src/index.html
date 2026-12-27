@@ -22,14 +22,16 @@
     <h1>Poker Night</h1>
     <p id="hand-no"></p>
     <nav>
+      <button id="b-update" type="button" hidden>Update</button>
       <button id="b-learn" type="button">Learn</button>
+      <button id="b-practice" type="button">Practice</button>
       <button id="b-stats" type="button">Results</button>
       <button id="b-settings" type="button">Settings</button>
     </nav>
   </header>
   <main>
     <section id="table" aria-label="Poker table">
-      <div id="rail"><div id="felt"><span id="mark" aria-hidden="true">Poker Night</span></div></div>
+      <div id="rail"><div id="felt"><span id="mark">Poker Night</span></div></div>
       <div id="pot"></div>
       <div id="board" aria-label="Shared cards"></div>
       <div id="seats"></div>
@@ -43,6 +45,7 @@
 <p id="say" class="sr" aria-live="polite"></p>
 <dialog id="d-start" aria-labelledby="t-start"></dialog>
 <dialog id="d-learn" aria-label="Learn"></dialog>
+<dialog id="d-drill" aria-label="Practice"></dialog>
 <dialog id="d-stats" aria-label="Results"></dialog>
 <dialog id="d-settings" aria-label="Settings"></dialog>
 <dialog id="d-note" aria-label="Message"></dialog>
@@ -50,6 +53,7 @@
 <script src="hands.js"></script>
 <script src="engine.js"></script>
 <script src="brain.js"></script>
+<script src="review.js"></script>
 <script src="art.js"></script>
 <script src="app.js"></script>
 </body>

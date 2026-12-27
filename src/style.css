@@ -177,3 +177,20 @@ fieldset{border:0;margin:0 0 16px;padding:0}legend{font-weight:700;padding:0;mar
 @media (prefers-reduced-motion:reduce){*{transition:none!important}}
 .only-phone{display:none}
 @media (max-width:560px){.only-phone{display:flex}.only-phone input{height:32px}#actions{min-height:166px}}
+
+#b-update{background:var(--red);color:#fff}
+[hidden]{display:none!important}
+#mark{text-align:center}#mark small{display:block;font:600 max(13px,calc(var(--cw)*.24))/1.5 Figtree,sans-serif}
+#mark:has(small){opacity:.55;font-size:calc(var(--cw)*.34)}
+.moves{list-style:none;margin:8px 0 18px;padding:0}.moves li{padding:12px 0;border-top:1px solid var(--line)}.moves li:first-child{border:0}.moves .cards{display:flex;gap:3px;--cw:28px;margin-bottom:8px}.moves .gap{width:6px}.moves b{display:block}.moves p{margin-top:3px}
+.tag{float:right;margin-left:12px;font-size:14px;font-weight:700;color:#8fd6a4}.q1 .tag{color:#f0cf8a}.q2 .tag,.q3 .tag{color:#ff9c8c}
+.habit{padding:14px 0;border-top:1px solid var(--line)}.habit:first-of-type{border:0;padding-top:4px}.habit b{font-size:18px}.habit p{margin:4px 0 10px}
+.mug{width:46px;height:46px;border-radius:50%;overflow:hidden;flex:none}.mug svg{display:block}
+.read td:last-child{white-space:nowrap;font-weight:700}.note .read{margin-top:4px}#d-note{overflow-y:auto}
+.score{display:flex;flex-wrap:wrap;gap:4px 24px;color:var(--soft);font-size:15px;margin-bottom:16px}.score b{color:var(--ink);font-size:18px}
+.spot{display:flex;flex-wrap:wrap;gap:16px 28px;margin-bottom:16px;--cw:clamp(46px,12vw,62px)}.spot>div>b{display:block;margin-bottom:6px;font-size:15px;color:var(--soft)}.deal{display:flex;gap:5px}
+#d-drill .msg{text-align:left;margin-top:12px}.answers{margin:18px 0;max-width:none;flex-wrap:wrap}.answers .btn{flex:1 1 130px;white-space:normal}
+.btn.yes{background:#2c8a57;color:#fff;opacity:1}.btn.no{background:var(--red);color:#fff}
+#verdict:empty{min-height:0}#verdict p+p{margin-top:6px}#d-drill{height:min(760px,calc(100dvh - 24px))}
+.file{display:grid;place-items:center;cursor:pointer}.file input{position:absolute;inset:0;opacity:0;cursor:pointer;font-size:0}.file:focus-within{outline:3px solid var(--brass)}
+@media (max-width:560px){h1{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%)}header{padding-inline:4px}nav{margin:0;width:100%;justify-content:space-around}.tag{float:none;display:block;margin:0 0 2px}}

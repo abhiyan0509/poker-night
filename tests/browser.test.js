@@ -11,7 +11,48 @@ async function play(p, hands, pick) {
   }
 }
 const random = () => { if (document.querySelector('dialog[open]')) return document.querySelector('dialog[open] .btn').click(); const q = s => document.querySelector(s), r = Math.random(), t = document.querySelectorAll('[data-to]'); if (q('[data-a=next]')) return q('[data-a=next]').click(); if (q('[data-a=skip]')) return q('[data-a=skip]').click(); if (r < 0.25 && t.length) { t[Math.floor(Math.random() * 4)].click(); return q('[data-a=raise]').click(); } if (r < 0.4 && q('[data-a=fold]')) return q('[data-a=fold]').click(); q('[data-a=call]')?.click(); };
+const finish = p => p.evaluate(() => { // play one hand quickly by calling and checking
+  const q = s => document.querySelector(s); (q('[data-a=skip]') || q('[data-a=call]'))?.click(); return !!q('[data-a=next]'); });
+const quick = c => c.addInitScript(() => { const t = window.setTimeout; window.setTimeout = (f, ms, ...a) => t(f, ms / 25, ...a); });
 const jobs = {
+  async tournament(b) {
+    const c = await b.newContext({ viewport: { width: 390, height: 780 } }), p = await c.newPage(), errs = []; p.on('pageerror', e => errs.push(e.message)); await quick(c);
+    await p.goto('http://localhost:8123/'); await p.click('label:has(#mode-tour)'); await p.click('label:has(#rivals-3)'); await p.click('#b-start');
+    for (const end = Date.now() + 70000; ;) {
+      assert(Date.now() < end, 'tournament never ends'); const s = await state(p); if (s.tour.played) break;
+      if (s.g) assert.equal(s.g.seats.reduce((a, x) => a + x.stack + (s.g.phase === 'done' ? 0 : x.total), 0), 6000);
+      await p.evaluate(() => { if (document.querySelector('#d-note[open]')) return; const q = s => document.querySelector(s), t = document.querySelectorAll('[data-to]'); if (q('[data-a=next]')) q('[data-a=next]').click(); else if (q('[data-a=skip]')) q('[data-a=skip]').click(); else if (t.length && Math.random() < 0.2) { t[3].click(); q('[data-a=raise]').click(); } else q('[data-a=call]')?.click(); }); await p.waitForTimeout(25);
+    }
+    const s = await state(p); assert.equal(s.tour.places.reduce((a, x) => a + x, 0), 1); assert.equal(s.stats.net, 0, 'tournament chips are not cash results'); assert.equal(s.g, null);
+    console.log('   ' + await p.innerText('#d-note h2'), 'after', s.stats.hands, 'hands'); await p.click('#d-note .btn >> nth=1'); await p.waitForSelector('#d-start[open]'); assert.deepEqual(errs, []);
+  },
+  async practice(b) {
+    const c = await b.newContext(), p = await c.newPage(), errs = []; p.on('pageerror', e => errs.push(e.message)); await p.goto('http://localhost:8123/'); await p.click('label:has(#rivals-1)'); await p.click('#b-start'); await p.click('#b-practice');
+    for (const k of ['move', 'odds', 'winner']) { await p.click(`#d-drill [data-t=${k}]`); for (let i = 0; i < 12; i++) { await p.locator('[data-q]').nth(i % 2).click(); assert((await p.innerText('#verdict')).length > 30); assert(!/undefined|NaN|null/.test(await p.innerText('#d-drill .body')), await p.innerText('#d-drill .body')); await p.click('#q-next'); } }
+    const d = (await state(p)).drills; for (const k in d) { assert.equal(d[k].n, 12); assert.equal(d[k].right, d[k].last.reduce((a, x) => a + x, 0)); } assert.deepEqual(errs, []);
+  },
+  async backup(b) {
+    const c = await b.newContext({ acceptDownloads: true }), p = await c.newPage(), errs = []; p.on('pageerror', e => errs.push(e.message)); await quick(c); await p.goto('http://localhost:8123/'); await p.click('#b-start'); await play(p, 6, random);
+    await p.evaluate(() => document.querySelector('#d-note[open] .btn')?.click()); await p.waitForSelector('[data-a=next], [data-a=call]'); await p.click('#b-settings'); const [dl] = await Promise.all([p.waitForEvent('download'), p.click('#b-save')]), file = await dl.path(), mine = await state(p);
+    const c2 = await b.newContext(), q = await c2.newPage(); q.on('pageerror', e => errs.push(e.message)); await q.goto('file://' + path.join(__dirname, '../dist/Poker Night.html')); await q.click('#b-start'); await q.click('#b-settings');
+    await q.setInputFiles('#b-load', { name: 'x.json', mimeType: 'application/json', buffer: Buffer.from('{"hello":1}') }); await q.waitForFunction(() => /not a Poker Night copy/.test(document.querySelector('#copy-msg').textContent));
+    await q.setInputFiles('#b-load', file); await q.click('text=Load the copy'); await q.waitForFunction(n => JSON.parse(localStorage['poker-night-v1']).stats.hands === n, mine.stats.hands);
+    await q.waitForSelector('#actions .btn, #actions .msg'); const got = await state(q); assert.deepEqual(got.past, mine.past); assert.deepEqual(got.reads, mine.reads); assert.deepEqual(got.choices, mine.choices); assert.deepEqual(errs, []);
+  },
+  // Set OLD to a folder with the previous live site: play there, publish the new build over it, and check nothing is lost.
+  async upgrade(b) {
+    if (!process.env.OLD) return console.log('   upgrade skipped, no OLD folder');
+    const fs = require('fs'), http = require('http'); let dir = process.env.OLD;
+    const types = { html: 'text/html', js: 'text/javascript', css: 'text/css', webmanifest: 'application/json', png: 'image/png', woff2: 'font/woff2' };
+    const srv = http.createServer((q, r) => { const f = path.join(dir, q.url === '/' ? 'index.html' : q.url.split('?')[0]); fs.readFile(f, (e, d) => { r.writeHead(e ? 404 : 200, { 'content-type': types[f.split('.').pop()] || 'text/plain' }); r.end(d); }); }).listen(0); const url = `http://localhost:${srv.address().port}/`;
+    const c = await b.newContext(), errs = []; let p = await c.newPage(); await p.goto(url); await p.evaluate(() => navigator.serviceWorker.ready); await p.click('#b-start');
+    for (let i = 0; i < 200 && (await state(p)).stats.hands < 1; i++) { await finish(p); await p.waitForTimeout(150); } await p.click('[data-a=next]'); await p.waitForSelector('[data-a=call]', { timeout: 20000 });
+    const was = await state(p); dir = path.join(__dirname, '../dist/web'); await p.close();
+    p = await c.newPage(); await p.goto(url); const v = /poker-night-\w{12}/.exec(fs.readFileSync(path.join(dir, 'sw.js'), 'utf8'))[0]; let ms = 0; while (!(await p.evaluate(async v => (await navigator.serviceWorker.getRegistration())?.active?.state === 'activated' && (await caches.keys()).join() === v, v))) { assert((ms += 250) < 20000, 'update never installed'); await p.waitForTimeout(250); } console.log('   update installed after', ms, 'ms'); await p.close(); p = await c.newPage(); p.on('pageerror', e => errs.push(e.message)); await p.goto(url); assert(await p.$('#b-practice'), 'new version after opening twice'); await p.waitForSelector('[data-a=call]');
+    let now = await state(p); assert.deepEqual(now.g, was.g, 'same hand'); assert.equal(now.stats.net, was.stats.net);
+    for (let i = 0; i < 200 && (await state(p)).stats.hands < 2; i++) { await finish(p); await p.waitForTimeout(150); } now = await state(p); assert.equal(now.stats.hands, 2); assert.equal(now.past.length, 2); assert(now.past[0].moves.length); assert.equal(now.past[1].end, was.past[0].end);
+    await p.click('#b-stats'); for (const t of ['bad', 'past', 'foes', 'fair']) { await p.click(`#d-stats [data-t=${t}]`); assert(!/undefined|NaN/.test(await p.innerText('#d-stats .body'))); } assert.deepEqual(errs, []); srv.close();
+  },
   async offline(b) {
     const c = await b.newContext(), p = await c.newPage(); await p.goto('http://localhost:8123/');
     await p.evaluate(() => navigator.serviceWorker.ready); await p.click('#b-start'); await p.waitForSelector('[data-a=call]', { timeout: 20000 });
@@ -44,4 +85,4 @@ const jobs = {
     await p.reload(); await p.click('[data-a=next]'); await p.click('#d-note .btn'); await p.waitForFunction(() => { const g = JSON.parse(localStorage['poker-night-v1']).g; return g.phase !== 'done' && g.seats[0].start === 2000; });
   }
 };
-(async () => { const b = await chromium.launch(); const r = await Promise.allSettled(Object.entries(jobs).map(([, f]) => f(b))); Object.keys(jobs).forEach((k, i) => console.log(r[i].status === 'fulfilled' ? 'ok  ' : 'FAIL', k, r[i].reason?.message || '')); await b.close(); process.exit(r.some(x => x.status !== 'fulfilled') ? 1 : 0); })();
+(async () => { const only = process.argv.slice(2); for (const k in jobs) if (only.length && !only.includes(k)) delete jobs[k]; const b = await chromium.launch(); const r = await Promise.allSettled(Object.entries(jobs).map(([, f]) => f(b))); Object.keys(jobs).forEach((k, i) => console.log(r[i].status === 'fulfilled' ? 'ok  ' : 'FAIL', k, r[i].reason?.message || '')); await b.close(); process.exit(r.some(x => x.status !== 'fulfilled') ? 1 : 0); })();
