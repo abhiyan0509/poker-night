@@ -66,7 +66,7 @@ const jobs = {
     const q = await c.newPage(), errs = []; q.on('pageerror', e => errs.push(e.message)); q.on('requestfailed', r => errs.push('failed ' + r.url()));
     await q.goto('http://localhost:8123/'); await q.waitForSelector('[data-a=call]');
     const z = await state(q); assert.deepEqual(z.g, a.g, 'same hand after closing and reopening offline');
-    assert(await q.evaluate(() => document.fonts.ready.then(() => document.fonts.check('20px Abril') && document.fonts.check('20px Figtree'))));
+    assert(await q.evaluate(() => document.fonts.ready.then(() => document.fonts.check('20px Marcellus') && document.fonts.check('20px Figtree'))));
     await play(q, 2, random); assert.deepEqual(errs, []);
   },
   async long(b) {

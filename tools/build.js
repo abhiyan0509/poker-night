@@ -7,7 +7,8 @@ const hash = crypto.createHash('sha256'); files.forEach(f => hash.update(f).upda
 const sw = fs.readFileSync(path.join(src, 'sw.js'), 'utf8').replace('__HASH__', hash.digest('hex').slice(0, 12)).replace('__FILES__', JSON.stringify(['./', ...files.filter(f => f !== 'index.html')]));
 fs.writeFileSync(path.join(web, 'sw.js'), sw);
 const read = f => fs.readFileSync(path.join(src, f), 'utf8');
-const css = read('style.css').replace(/url\((fonts\/[^)]+)\)/g, (_, f) => `url(data:font/woff2;base64,${fs.readFileSync(path.join(src, f)).toString('base64')})`);
+const mime = { woff2: 'font/woff2', webp: 'image/webp' };
+const css = read('style.css').replace(/url\(((?:fonts|img)\/[^)]+)\)/g, (_, f) => `url(data:${mime[f.split('.').pop()]};base64,${fs.readFileSync(path.join(src, f)).toString('base64')})`);
 let html = read('index.html').replace(/<!--web-->[\s\S]*?<!--\/web-->/, () => '').replace('<link rel="stylesheet" href="style.css">', () => `<style>${css}</style>`).replace(/<script src="([^"]+)"><\/script>/g, (_, f) => `<script>${read(f)}</script>`);
 fs.writeFileSync(path.join(root, 'dist/Poker Night.html'), html);
 console.log(files.length, 'files', (fs.statSync(path.join(root, 'dist/Poker Night.html')).size / 1024 | 0) + ' KB single file');

@@ -28,30 +28,38 @@
       if (ac && (ac.state === 'closed' || (ac.state !== 'running' && asked && Date.now() - asked > 1200))) { ac.onstatechange = null; ac.close().catch(() => {}); ac = null; }
       if (!ac) {
         ac = new (window.AudioContext || window.webkitAudioContext)(); asked = 0;
-        const limit = ac.createDynamicsCompressor(); limit.threshold.value = -10; limit.ratio.value = 12; limit.attack.value = 0.002; limit.release.value = 0.12;
-        out = ac.createGain(); out.gain.value = 2.6; out.connect(limit).connect(ac.destination);
-        ac.onstatechange = flush;
+        const limit = ac.createDynamicsCompressor(); limit.threshold.value = -14; limit.ratio.value = 6; limit.attack.value = 0.004; limit.release.value = 0.2;
+        out = ac.createGain(); out.gain.value = 1.5; out.connect(limit).connect(ac.destination);
+        ac.onstatechange = flush; loadClips();
       }
       if (ac.state !== 'running') { asked ||= Date.now(); ac.resume().then(flush, () => {}); } else asked = 0;
     } catch { /* no sound here */ }
   }
   function flush() { // play what was asked for while the engine was starting
-    if (!ac || ac.state !== 'running') return;
-    asked = 0; const q = queued; queued = null; if (q && Date.now() - q.at < 1500) sound(q.k);
+    if (!ac || ac.state !== 'running' || !clips.tap) return;
+    asked = 0; const q = queued; queued = null; if (q && Date.now() - q.at < 1500) sound(q.k, q.n);
   }
   for (const t of ['touchend', 'click', 'keydown']) addEventListener(t, wake, { capture: true, passive: true });
-  function tone(f, t0, len, vol, type = 'sine') { const o = ac.createOscillator(), g = ac.createGain(), t = ac.currentTime + t0; o.type = type; o.frequency.value = f; g.gain.setValueAtTime(vol, t); g.gain.exponentialRampToValueAtTime(0.0001, t + len); o.connect(g).connect(out); o.start(t); o.stop(t + len); }
-  function hiss(t0, len, vol, freq) { const n = Math.floor(ac.sampleRate * len), b = ac.createBuffer(1, n, ac.sampleRate), d = b.getChannelData(0); for (let i = 0; i < n; i++) d[i] = (Math.random() * 2 - 1) * (1 - i / n) ** 2; const s = ac.createBufferSource(), f = ac.createBiquadFilter(), g = ac.createGain(); s.buffer = b; f.type = 'bandpass'; f.frequency.value = freq; f.Q.value = 0.7; g.gain.value = vol; s.connect(f).connect(g).connect(out); s.start(ac.currentTime + t0); }
-  function sound(k) {
+  // Recorded cards and clay chips (sounds.js), kept soft: every play varies a little so it never sounds mechanical.
+  const clips = {};
+  function loadClips() {
+    for (const k in window.SOUNDS) { const b = Uint8Array.from(atob(window.SOUNDS[k]), c => c.charCodeAt(0)); ac.decodeAudioData(b.buffer, x => { clips[k] = x; if (Object.keys(clips).length === Object.keys(window.SOUNDS).length) flush(); }, () => {}); }
+  }
+  function clip(k, at = 0, vol = 1) {
+    if (!clips[k]) return;
+    const s = ac.createBufferSource(), g = ac.createGain(); s.buffer = clips[k]; s.playbackRate.value = 0.95 + Math.random() * 0.1; g.gain.value = vol * (0.85 + Math.random() * 0.3);
+    s.connect(g).connect(out); s.start(ac.currentTime + at);
+  }
+  const any = (...a) => a[Math.floor(Math.random() * a.length)], slide = () => any('slide1', 'slide2', 'slide3');
+  function sound(k, n = 1) {
     if (!S.opts.sound || !ac || document.hidden) return;
-    if (ac.state !== 'running') { queued = { k, at: Date.now() }; return; }
-    if (k === 'card') hiss(0, 0.09, 0.5, 2400);
-    if (k === 'deal') for (let i = 0; i < 6; i++) hiss(i * 0.09, 0.08, 0.45, 2200 + i * 130);
-    if (k === 'chip') { for (let i = 0; i < 4; i++) { tone(2300 + i * 310, i * 0.05, 0.07, 0.1, 'triangle'); hiss(i * 0.05, 0.035, 0.3, 4200); } }
-    if (k === 'check') for (const t of [0, 0.13]) { tone(190, t, 0.09, 0.3, 'triangle'); hiss(t, 0.05, 0.7, 700); } // a knock, pitched so phone speakers can play it
-    if (k === 'fold') hiss(0, 0.16, 0.4, 1300);
-    if (k === 'turn') { tone(740, 0, 0.18, 0.12, 'triangle'); tone(988, 0.1, 0.22, 0.12, 'triangle'); }
-    if (k === 'win') [523, 659, 784, 1047].forEach((f, i) => tone(f, i * 0.1, 0.6, 0.13, 'triangle'));
+    if (ac.state !== 'running' || !clips.tap) { queued = { k, n, at: Date.now() }; return; }
+    if (k === 'deal') for (let i = 0; i < 4; i++) clip(slide(), i * 0.17, 0.8);
+    if (k === 'card') for (let i = 0; i < n; i++) clip(slide(), i * 0.16);
+    if (k === 'chip') { clip(any('chip1', 'chip3'), 0, 0.9); clip('chip2', 0.09, 0.7); }
+    if (k === 'check') { clip('tap', 0, 0.8); clip('tap', 0.17, 0.6); }
+    if (k === 'fold') clip('fold', 0, 0.8);
+    if (k === 'win') clip('win');
   }
 
   // ---------- Hand flow ----------
@@ -79,7 +87,7 @@
     const g = S.g;
     if (paused || !g) return;
     if (g.phase === 'bet' && g.turn === ME) {
-      sound('turn'); draw(); return;
+      draw(); return;
     }
     if (g.phase === 'bet') {
       wait(650 + Math.random() * 600, () => {
@@ -87,7 +95,7 @@
         move(d.action);
       });
     } else if (g.phase === 'next') wait(P.isRunout(g) && g.street < 3 ? 1300 : 750, () => {
-      gather(); P.step(g); sound(g.phase === 'done' ? (g.result.won[ME] ? 'win' : 'chip') : 'card');
+      gather(); const seen = g.board.length; P.step(g); sound(g.phase === 'done' ? (g.result.won[ME] ? 'win' : 'chip') : 'card', g.board.length - seen);
       if (g.phase === 'done') record();
       save(); draw(); go();
     });
@@ -195,15 +203,15 @@
       if (t === 'raise') return `${base} It is ahead of most hands that raise, so make the pot bigger now.`;
       return `${base} ${many} Yours is good enough to call at this price and see the flop.`;
     }
-    const e = pc(d.eq), need = pc(d.price);
+    const e = pc(d.eq), ab = /^(under|over)/.test(e) ? '' : 'about ', need = pc(d.price);
     if (v.canCheck) {
-      if (t === 'raise') return `You win about ${e} of the time from here. Bet so weaker hands ${v.street < 3 ? 'pay to see more cards' : 'can call and pay you'}.`;
-      if (d.why === 'trap') return `You win about ${e} of the time. Betting is also fine, but checking may tempt someone to bluff.`;
-      return d.draw && v.street < 3 ? `About ${e} to win for now, with cards that could complete a strong hand. Checking lets you see the next one free.` : `About ${e} to win. Better hands would call a bet and worse ones would fold, so check for free.`;
+      if (t === 'raise') return `You win ${ab}${e} of the time from here. Bet so weaker hands ${v.street < 3 ? 'pay to see more cards' : 'can call and pay you'}.`;
+      if (d.why === 'trap') return `You win ${ab}${e} of the time. Betting is also fine, but checking may tempt someone to bluff.`;
+      return d.draw && v.street < 3 ? `${cap(ab + e)} to win for now, with cards that could complete a strong hand. Checking lets you see the next one free.` : `${cap(ab + e)} to win. Better hands would call a bet and worse ones would fold, so check for free.`;
     }
-    if (t === 'fold') return `Calling needs to win at least ${need} of the time to break even. You win about ${e}, so it loses chips in the long run.`;
-    if (t === 'raise') return `You win about ${e} of the time, well above the ${need} a call needs. Raise while weaker hands may still pay.`;
-    return d.eq > d.price ? `You win about ${e} of the time and only need ${need} to break even, so calling gains chips in the long run.` : `It is close: ${e} against the ${need} you need. Your draw can win extra chips later if it hits, so a call is fine.`;
+    if (t === 'fold') return `Calling needs to win at least ${need} of the time to break even. You win ${ab}${e}, so it loses chips in the long run.`;
+    if (t === 'raise') return `You win ${ab}${e} of the time, well above the ${need} a call needs. Raise while weaker hands may still pay.`;
+    return d.eq > d.price ? `You win ${ab}${e} of the time and only need ${need} to break even, so calling gains chips in the long run.` : `It is close: ${e} against the ${need} you need. Your draw can win extra chips later if it hits, so a call is fine.`;
   }
 
   // ---------- Drawing the table ----------
@@ -221,7 +229,7 @@
   function betSpot(i) {
     if (i === ME) return [50, 61];
     const [x, y] = spot(i), side = !tall && (x < 15 || x > 85);
-    if (tall) return y > 50 ? [x < 50 ? 29 : 71, 60] : x === 50 ? [50, 26] : [x < 50 ? 33 : 67, y + 4];
+    if (tall) return y > 50 ? [x < 50 ? 29 : 71, 60] : x === 50 ? [50, 26] : [x < 50 ? 34 : 65, y + 4];
     return side ? [x < 50 ? 20.5 : 79.5, y + 1] : x === 50 ? [61.500, 21] : [x + (x < 50 ? 9 : -9), y + 14];
   }
   function dealerSpot(i) {
@@ -279,7 +287,7 @@
       else put(el, `${s.cards.length && (!s.folded || (done && reveal)) ? `<div class="hole${up ? ' up' : ''}">${s.cards.map(c => A.card(up ? c : null, up && !s.folded ? mark(c) : '')).join('')}</div>` : ''}<button type="button" class="face" data-p="${i}" aria-label="About ${s.name}">${A.person(s.name)}</button>${plate(pill)}`);
       if (dealt && !calm()) el.querySelectorAll('.card').forEach((c, k) => {
         const a = c.getBoundingClientRect(), t = $('#felt').getBoundingClientRect();
-        c.animate([{ transform: `translate(${t.left + t.width / 2 - a.left}px,${t.top + t.height / 2 - a.top}px) rotate(120deg)`, opacity: 0 }, { opacity: 1, offset: 0.2 }, {}], { duration: 380, delay: 70 * ((i - g.button - 1 + g.seats.length) % g.seats.length) + k * 70 * g.seats.length, easing: 'cubic-bezier(.2,.8,.3,1)', fill: 'backwards' });
+        c.animate([{ transform: `translate(${t.left + t.width / 2 - a.left}px,${t.top + t.height / 2 - a.top}px) rotate(40deg)`, opacity: 0 }, { opacity: 1, offset: 0.2 }, {}], { duration: 520, delay: 80 * ((i - g.button - 1 + g.seats.length) % g.seats.length) + k * 80 * g.seats.length, easing: 'cubic-bezier(.2,.8,.3,1)', fill: 'backwards' });
       });
     });
     place($('#dealer'), dealerSpot(g.button));
@@ -287,7 +295,7 @@
     // shared cards
     const before = last.no === g.handNo ? last.board || 0 : 0;
     put($('#board'), [0, 1, 2, 3, 4].map(k => g.board[k] == null ? '<span class="slot"></span>' : A.card(g.board[k], mark(g.board[k]))).join(''));
-    if (g.board.length > before && !calm()) [...$('#board').children].slice(before, g.board.length).forEach((c, k) => c.animate([{ transform: 'translateY(-40%) rotateY(90deg)', opacity: 0 }, { transform: 'none', opacity: 1 }], { duration: 300, delay: k * 110, easing: 'ease-out', fill: 'backwards' }));
+    if (g.board.length > before && !calm()) [...$('#board').children].slice(before, g.board.length).forEach((c, k) => c.animate([{ transform: 'translateY(-40%) rotateY(90deg)', opacity: 0 }, { transform: 'none', opacity: 1 }], { duration: 460, delay: k * 160, easing: 'cubic-bezier(.22,.7,.2,1)', fill: 'backwards' }));
     last = { no: g.handNo, board: g.board.length };
 
     const inFront = g.seats.reduce((a, s) => a + s.bet, 0), middle = P.potOf(g) - (g.phase === 'done' ? 0 : inFront);
@@ -466,7 +474,7 @@
     $('#b-sound').onclick = () => {
       const say = t => { const m = $('#sound-msg'); if (m) m.textContent = t; };
       if (!S.opts.sound) return say('Sound is off. Turn it on first.');
-      say(''); ['deal', 'chip', 'win'].forEach((k, i) => setTimeout(() => sound(k), i * 750));
+      say(''); ['deal', 'check', 'chip', 'win'].forEach((k, i) => setTimeout(() => sound(k), [0, 1000, 1700, 2500][i]));
       setTimeout(() => say(ac && ac.state === 'running' ? 'Playing now. If you hear nothing, check the volume while it plays, and Bluetooth.' : 'Your phone has not allowed sound yet. Tap the button once more.'), 900);
     };
     $('#b-save').onclick = saveCopy; $('#b-load').onchange = loadCopy;
@@ -506,7 +514,7 @@
     if (t === 'starts') {
       const R = 'AKQJT98765432', me = S.g && S.g.seats[ME].cards, now = me && me.length ? B.key(...me) : '';
       let h = ''; for (let i = 0; i < 13; i++) for (let j = 0; j < 13; j++) { const k = i === j ? R[i] + R[i] : i < j ? R[i] + R[j] + 's' : R[j] + R[i] + 'o', p = B.pct[k]; h += `<span class="${p <= 0.08 ? 'g1' : p <= 0.2 ? 'g2' : p <= 0.42 ? 'g3' : ''}${k === now ? ' now' : ''}">${k.slice(0, 2)}</span>`; }
-      el.innerHTML = `<p>Above the diagonal both cards share a suit. Below it they do not. T means ten.${now ? ' Your cards have the white outline.' : ''}</p><div class="grid13">${h}</div><div class="legend"><span><i style="background:#d8412f"></i>Raise from any seat</span><span><i style="background:#e59b3c"></i>Raise from most seats</span><span><i style="background:#f1dcae"></i>Raise only near the button</span><span><i style="background:#40282b"></i>Usually fold</span></div><p class="muted" style="margin-top:12px">This is for when nobody has raised yet. After a raise, play fewer hands. The order comes from simulated win rates at this game's own table.</p>`;
+      el.innerHTML = `<p>Above the diagonal both cards share a suit. Below it they do not. T means ten.${now ? ' Your cards have the white outline.' : ''}</p><div class="grid13">${h}</div><div class="legend"><span><i style="background:#e6d5b3"></i>Raise from any seat</span><span><i style="background:#9c8557"></i>Raise from most seats</span><span><i style="background:#4d4a35"></i>Raise only near the button</span><span><i style="background:#1d2723"></i>Usually fold</span></div><p class="muted" style="margin-top:12px">This is for when nobody has raised yet. After a raise, play fewer hands. The order comes from simulated win rates at this game's own table.</p>`;
     }
     if (t === 'words') el.innerHTML = `<dl>${WORDS.map(w => `<dt>${w[0]}</dt><dd>${w[1]}</dd>`).join('')}</dl>`;
     show($('#d-learn'));
@@ -518,7 +526,7 @@
     if (t === 'sum') {
       el.innerHTML = `<div class="figs"><div><b class="${s.net < 0 ? 'down-n' : s.net > 0 ? 'up-n' : ''}">${sign(s.net)}</b><span>Chips won or lost in cash games</span></div><div><b>${fmt(s.hands)}</b><span>Hands finished</span></div><div><b>${rate(s.won, s.hands)}</b><span>Hands won</span></div><div><b>${rate(s.vpip, s.hands)}</b><span>Hands you chose to play. Good players: 20 to 30% at a full table</span></div><div><b>${rate(s.sdWon, s.showdowns)}</b><span>Showdowns won</span></div><div><b>${rate(s.agreed, s.asked)}</b><span>Choices that matched the coach</span></div>${S.tour.played ? `<div><b>${S.tour.places[0]} of ${S.tour.played}</b><span>Tournaments won. Finishes: ${S.tour.places.map((x, i) => x ? `${nth(i + 1)} ${x === 1 ? 'once' : x + ' times'}` : '').filter(Boolean).join(', ')}</span></div>` : ''}</div>${s.line.length > 2 ? `<svg class="plot" id="plot" role="img" aria-label="Chips won or lost over time, now ${sign(s.net)}"></svg><p class="muted">Chips won or lost, from your first hand to now. Swings are normal.</p>` : '<p class="muted" style="margin-top:20px">Play a few hands and a chart of your chips appears here.</p>'}`;
       show($('#d-stats')); const svg = $('#plot');
-      if (svg) { const w = svg.clientWidth, h = 150, hi = Math.max(0, ...s.line), lo = Math.min(0, ...s.line), y = v => 8 + (hi - v) / (hi - lo || 1) * (h - 16), pt = s.line.map((v, i) => `${(i / (s.line.length - 1) * w).toFixed(1)},${y(v).toFixed(1)}`); svg.setAttribute('viewBox', `0 0 ${w} ${h}`); svg.innerHTML = `<path d="M0 ${y(0)}H${w}" stroke="#7a5b5d" stroke-dasharray="4 5"/><polyline points="${pt.join(' ')}" fill="none" stroke="#dcb165" stroke-width="2.500" stroke-linejoin="round"/>`; }
+      if (svg) { const w = svg.clientWidth, h = 150, hi = Math.max(0, ...s.line), lo = Math.min(0, ...s.line), y = v => 8 + (hi - v) / (hi - lo || 1) * (h - 16), pt = s.line.map((v, i) => `${(i / (s.line.length - 1) * w).toFixed(1)},${y(v).toFixed(1)}`); svg.setAttribute('viewBox', `0 0 ${w} ${h}`); svg.innerHTML = `<path d="M0 ${y(0)}H${w}" stroke="#56625b" stroke-dasharray="4 5"/><polyline points="${pt.join(' ')}" fill="none" stroke="#d0b98f" stroke-width="2.500" stroke-linejoin="round"/>`; }
     }
     if (t === 'past') {
       el.innerHTML = S.past.length ? `<p class="muted">${S.past.length === 1 ? 'Your last hand' : `Your last ${S.past.length} hands`}. Open one to review your choices and see every card and move.</p>` + S.past.map((h, i) => `<details${i === open ? ' open' : ''}><summary><span class="cards">${h.hole.map(c => A.card(c)).join('')}<span class="gap"></span>${h.board.map(c => A.card(c)).join('')}</span><b class="${h.net > 0 ? 'up-n' : h.net < 0 ? 'down-n' : ''}">${sign(h.net)}</b></summary><p>${esc(h.end)}</p>${h.moves.length ? `<h3>Your choices</h3><ul class="moves">${h.moves.map(moveRow).join('')}</ul>` : ''}<h3>The hand</h3><p class="muted">Everyone's cards: ${h.all.map(x => `${esc(x.name)} ${x.cards.map(cardText).join(' ')}${x.folded ? ' (folded)' : ''}`).join(', ')}</p><ol>${h.text.map(x => `<li>${esc(x)}</li>`).join('')}</ol></details>`).join('') : '<p>No finished hands yet.</p>';
@@ -577,10 +585,10 @@
       why = `${i === best ? '' : right ? `Also fine. The coach would ${lower(suggest(q.d.action, q.v))}. ` : `Better: ${lower(suggest(q.d.action, q.v))}. Your pick costs about ${fmt(q.costs[i])} chips on average. `}${explain(q.d, q.v)}`;
     } else if (q.kind === 'price') { best = q.options.indexOf(q.answer); right = i === best; why = `After you call, the pot is ${fmt(q.pot + q.bet)}. You paid ${fmt(q.bet)} of it, and ${fmt(q.bet)} out of ${fmt(q.pot + q.bet)} is about ${q.answer}%.`; }
     else if (q.kind === 'outs') { best = q.options.indexOf(q.answer); right = i === best; const n = q.cards.length; why = `${n} of the ${q.left} unseen cards do it: ${q.cards.map(cardText).join(' ')}. That is about ${q.answer}%. For a quick guess, double the number of cards: ${n * 2}%.`; }
-    else { best = q.answer; right = i === best; const x = P.describe(q.x), y = P.describe(q.y); why = q.answer === 2 ? `Both play the same best five: ${lower(x)}.` : x === y ? `Both have ${lower(x)}, so the side cards decide. ${best ? 'Ben' : 'Ana'}'s are higher.` : `Ana has ${lower(x)}. Ben has ${lower(y)}.`; }
+    else { best = q.answer; right = i === best; const x = P.describe(q.x), y = P.describe(q.y); why = q.answer === 2 ? `Both play the same best five: ${lower(x)}.` : x === y ? `Both have ${lower(x)}, so the side cards decide. ${best ? 'Ben' : 'Ana'}'s are higher.` : `Ana has ${withHand(q.x)}. Ben has ${withHand(q.y)}.`; }
     s.n++; s.last.push(right ? 1 : 0); if (s.last.length > 20) s.last.shift();
     if (right) { s.right++; s.run++; s.top = Math.max(s.top, s.run); } else s.run = 0;
-    save(); sound(right ? 'win' : 'fold');
+    save(); sound(right ? 'chip' : 'fold');
     const d = $('#d-drill'); $('#score').innerHTML = scoreText(s);
     d.querySelectorAll('[data-q]').forEach((b, k) => { b.disabled = k !== best && k !== i; b.classList.toggle('yes', k === best || (right && k === i)); b.classList.toggle('no', !right && k === i); });
     $('#verdict').innerHTML = `<p class="tip">${right ? 'Right' : 'Not quite'}</p><p>${why}</p><div class="row" style="justify-content:start;margin-top:14px"><button class="btn cream" type="button" id="q-next" style="max-width:260px">Next question</button></div>`;
