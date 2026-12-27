@@ -19,7 +19,8 @@
   let saveOK = true, paused = false;
   // While a finished hand is replayed, S.g is that replay and the real table waits in replay.live, which is what gets saved.
   let replay = null, net = null; // net: the connection while at an online table
-  function save() { if (paused) return; try { localStorage.setItem(KEY, JSON.stringify(saved())); saveOK = true; } catch { saveOK = false; } }
+  let changed = () => {}; // tells the online save that there is something new
+  function save() { if (paused) return; changed(); try { localStorage.setItem(KEY, JSON.stringify(saved())); saveOK = true; } catch { saveOK = false; } }
 
   // ---------- Sound (made on the device, no files) ----------
   // Phones only let sound start from a finished tap (touchend or click), and can stop it again
@@ -309,7 +310,7 @@
     raiseTo = L.canRaise ? (advice.action.type === 'raise' && coach() === 'on' ? advice.action.to : L.minTo) : 0;
   }
   function draw(dealt) {
-    document.body.classList.toggle('replay', !!replay); $('#b-exit').hidden = !replay; $('#b-exit').textContent = net ? 'Leave table' : daily() ? 'Leave challenge' : 'Leave replay'; $('#b-practice').classList.toggle('dot', S.daily.last !== today());
+    document.body.classList.toggle('replay', !!replay); $('#b-react').hidden = !net || !S.g; if (!net) $('#phrases').hidden = true; $('#b-exit').hidden = !replay; $('#b-exit').textContent = net ? 'Leave table' : daily() ? 'Leave challenge' : 'Leave replay'; $('#b-practice').classList.toggle('dot', S.daily.last !== today());
     const g = S.g; if (!g) return;
     think();
     document.documentElement.dataset.felt = S.opts.felt; document.body.classList.toggle('four', S.opts.four);
@@ -536,14 +537,15 @@
   }
   function start() {
     const d = $('#d-start'), c = r => A.card(48 + r);
-    d.innerHTML = `<div class="start"><div class="poster"><div class="fan">${A.card(11 * 4 + 3)}${A.card(10 * 4 + 2)}${A.card(9 * 4)}${A.card(12 * 4 + 1)}</div></div><div class="body"><h2 id="t-start">Poker Night</h2><p>Texas Hold'em against computer players, with a coach beside you. The chips are free.</p>${seg(...MODE, S.opts.mode)}${seg(...RIVALS, S.opts.rivals)}${seg(...LEVEL, S.opts.level)}${seg(...COACH, S.opts.coach)}<div class="row"><button class="btn red" type="button" id="b-start">Deal me in</button><button class="btn slim" type="button" id="b-how">Lessons</button><button class="btn slim" type="button" id="b-day">Daily</button>${canNet ? '<button class="btn slim" type="button" id="b-pals">Friends</button>' : ''}</div></div></div>`;
-    d.onchange = change; $('#b-start').onclick = () => { d.close(); navigator.storage?.persist?.().catch(() => {}); newTable(); }; $('#b-how').onclick = () => learn(); $('#b-day').onclick = () => drill('daily'); if (canNet) $('#b-pals').onclick = () => friends();
+    d.innerHTML = `<div class="start"><div class="poster"><div class="fan">${A.card(11 * 4 + 3)}${A.card(10 * 4 + 2)}${A.card(9 * 4)}${A.card(12 * 4 + 1)}</div></div><div class="body"><h2 id="t-start">Poker Night</h2><p>Texas Hold'em against computer players, with a coach beside you. The chips are free.</p>${seg(...MODE, S.opts.mode)}${seg(...RIVALS, S.opts.rivals)}${seg(...LEVEL, S.opts.level)}${seg(...COACH, S.opts.coach)}<div class="row"><button class="btn red" type="button" id="b-start">Deal me in</button><button class="btn slim" type="button" id="b-how">Lessons</button><button class="btn slim" type="button" id="b-day">Daily</button>${canNet ? '<button class="btn slim" type="button" id="b-pals">Friends</button>' : ''}</div>${canNet && !played(S) ? '<button class="link" type="button" id="b-code">I have a save code</button>' : ''}</div></div>`;
+    d.onchange = change; $('#b-start').onclick = () => { d.close(); navigator.storage?.persist?.().catch(() => {}); newTable(); }; $('#b-how').onclick = () => learn(); $('#b-day').onclick = () => drill('daily'); if (canNet) $('#b-pals').onclick = () => friends(); if ($('#b-code')) $('#b-code').onclick = useCode;
     if (S.stats.hands || S.tour.played) { const l = document.createElement('p'); l.className = 'muted'; l.style.cssText = 'margin:14px 0 0'; l.textContent = 'A tournament starts everyone with 1,500 chips. Blinds go up every 8 hands, and the last player left wins.'; d.querySelector('.body').append(l); }
     show(d); $('#b-start').focus();
   }
   function settings() {
     const d = $('#d-settings'), o = S.opts;
-    d.innerHTML = top('Settings') + `<div class="body">${seg(...COACH, o.coach)}${seg(...LEVEL, o.level)}${seg('speed', 'Speed', [['slow', 'Slow'], ['normal', 'Normal'], ['fast', 'Fast']], o.speed)}${seg('auto', 'Next hand', [[false, 'Wait for me'], [true, 'Deal by itself']], o.auto)}${seg('sound', 'Sound', [[true, 'On'], [false, 'Off']], o.sound)}<p class="test"><button class="btn slim" type="button" id="b-sound">Play a test sound</button><span id="sound-msg" class="muted" role="status"></span></p>${seg('adapt', 'Opponents learn your habits', [[true, 'Yes'], [false, 'No']], o.adapt)}<p class="muted" style="margin:-8px 0 16px">Solid and Tough opponents notice how you play and adjust, without ever seeing your cards. Easygoing ones never do.</p>${seg('four', 'Suit colours', [[false, 'Two colours'], [true, 'Four colours']], o.four)}${seg('felt', 'Table', [['green', 'Green'], ['claret', 'Claret'], ['navy', 'Navy']], o.felt)}<h3>New table</h3>${seg(...MODE, o.mode)}${seg(...RIVALS, o.rivals)}${seg('chips', 'Starting chips in a cash game', [[1000, '1,000'], [2000, '2,000'], [4000, '4,000']], o.chips)}<p class="muted">You get new opponents and fresh chips. Your results are kept. In a tournament everyone starts with 1,500, blinds go up every 8 hands and the last player left wins. A hand or tournament in progress is cancelled.</p><div class="row" style="margin-top:12px"><button class="btn red" type="button" id="b-new">Start new table</button></div><h3>Your progress</h3><p class="muted">${saveOK ? 'Your game saves by itself on this device.' : 'This browser is blocking saved data, so your game will be lost when you close it.'} To move it to another phone or browser, save a copy here and load it there.</p><div class="row" style="margin-top:12px;justify-content:start"><button class="btn slim" type="button" id="b-save">Save a copy</button><label class="btn slim file">Load a copy<input type="file" id="b-load" accept=".json,application/json"></label></div><p id="copy-msg" class="muted" role="status" style="margin-top:10px"></p></div>`;
+    d.innerHTML = top('Settings') + `<div class="body">${seg(...COACH, o.coach)}${seg(...LEVEL, o.level)}${seg('speed', 'Speed', [['slow', 'Slow'], ['normal', 'Normal'], ['fast', 'Fast']], o.speed)}${seg('auto', 'Next hand', [[false, 'Wait for me'], [true, 'Deal by itself']], o.auto)}${seg('sound', 'Sound', [[true, 'On'], [false, 'Off']], o.sound)}<p class="test"><button class="btn slim" type="button" id="b-sound">Play a test sound</button><span id="sound-msg" class="muted" role="status"></span></p>${seg('adapt', 'Opponents learn your habits', [[true, 'Yes'], [false, 'No']], o.adapt)}<p class="muted" style="margin:-8px 0 16px">Solid and Tough opponents notice how you play and adjust, without ever seeing your cards. Easygoing ones never do.</p>${seg('four', 'Suit colours', [[false, 'Two colours'], [true, 'Four colours']], o.four)}${seg('felt', 'Table', [['green', 'Green'], ['claret', 'Claret'], ['navy', 'Navy']], o.felt)}<h3>New table</h3>${seg(...MODE, o.mode)}${seg(...RIVALS, o.rivals)}${seg('chips', 'Starting chips in a cash game', [[1000, '1,000'], [2000, '2,000'], [4000, '4,000']], o.chips)}<p class="muted">You get new opponents and fresh chips. Your results are kept. In a tournament everyone starts with 1,500, blinds go up every 8 hands and the last player left wins. A hand or tournament in progress is cancelled.</p><div class="row" style="margin-top:12px"><button class="btn red" type="button" id="b-new">Start new table</button></div><h3>Your progress</h3>${canNet ? '<div id="on-box"></div>' : ''}<div${canNet ? ' hidden' : ''}><p class="muted">${saveOK ? 'Your game saves by itself on this device.' : 'This browser is blocking saved data, so your game will be lost when you close it.'} To move it to another phone or browser, save a copy here and load it there.</p><div class="row" style="margin-top:12px;justify-content:start"><button class="btn slim" type="button" id="b-save">Save a copy</button><label class="btn slim file">Load a copy<input type="file" id="b-load" accept=".json,application/json"></label></div><p id="copy-msg" class="muted" role="status" style="margin-top:10px"></p></div></div>`;
+    if (canNet) onlineBox();
     $('#b-sound').onclick = () => {
       const say = t => { const m = $('#sound-msg'); if (m) m.textContent = t; };
       if (!S.opts.sound) return say('Sound is off. Turn it on first.');
@@ -821,7 +823,7 @@
   function connect() {
     const me = net, ws = me.ws = new WebSocket(`${NET.replace(/^http/, 'ws')}/t/${me.code}`); let beat = 0, heard = Date.now();
     ws.onopen = () => { ws.send(JSON.stringify({ t: 'join', id: friend.id, name: friend.name })); beat = setInterval(() => { if (Date.now() - heard > 26000) return ws.close(); if (ws.readyState === 1) ws.send('ping'); }, 10000); };
-    ws.onmessage = e => { heard = Date.now(); if (net !== me || me.ws !== ws || e.data === 'pong') return; const m = JSON.parse(e.data); if (m.t === 'state') { me.tries = 0; me.down = false; arrive(m); } else if (m.t === 'none') endTable('There is no table with that code. It may have closed.'); else if (m.t === 'full') endTable('That table is full.'); };
+    ws.onmessage = e => { heard = Date.now(); if (net !== me || me.ws !== ws || e.data === 'pong') return; const m = JSON.parse(e.data); if (m.t === 'state') { me.tries = 0; me.down = false; arrive(m); } else if (m.t === 'say') bubble(m.seat, m.k); else if (m.t === 'none') endTable('There is no table with that code. It may have closed.'); else if (m.t === 'full') endTable('That table is full.'); };
     ws.onclose = e => {
       clearInterval(beat); if (net !== me || me.ws !== ws) return;
       if (e.code === 4001) return endTable('This table was opened on another screen.');
@@ -832,7 +834,7 @@
   document.addEventListener('visibilitychange', () => { if (!document.hidden && net && net.down) { clearTimeout(net.retry); net.tries = Math.min(net.tries, 1); connect(); } });
   const sendNet = m => { if (net && net.ws.readyState === 1) net.ws.send(JSON.stringify(m)); };
   function arrive(m) {
-    const was = S.g, g = m.g, d = $('#d-friends'); Object.assign(net, { players: m.players.map(p => ({ ...p, name: safe(p.name) })), host: m.host, on: m.on, away: m.away, sent: false, joined: true });
+    const was = S.g, g = m.g, d = $('#d-friends'); Object.assign(net, { players: m.players.map(p => ({ ...p, name: safe(p.name) })), host: m.host, on: m.on, bots: m.bots, level: m.level, away: m.away, sent: false, joined: true });
     friend.code = net.code; friend.at = Date.now(); keepFriend();
     if (!g) { S.g = null; advice = null; drawClock(0, 1); return lobby(); }
     g.seats.forEach(s => { s.name = safe(s.name); });
@@ -849,12 +851,13 @@
     const el = $('#clock'); if (clock) clock.cancel(); el.hidden = !left; if (left) clock = el.animate([{ transform: `scaleX(${Math.min(1, left / total)})` }, { transform: 'scaleX(0)' }], { duration: left, fill: 'forwards' });
   }
   function lobby() {
-    const d = $('#d-friends'), n = net.players.filter(p => p.here && !p.away).length;
-    d.innerHTML = top(S.g ? 'Your table' : 'Waiting for players') + `<div class="body"><p class="muted">Table code</p><p class="code">${net.code}</p><div class="row"><button class="btn${n < 2 ? ' red' : ''}" type="button" id="f-share">Invite friends</button>${!S.g && net.host && !net.on ? `<button class="btn${n < 2 ? '' : ' red'}" type="button" id="f-start"${n < 2 ? ' disabled' : ''}>Start</button>` : ''}${net.away ? '<button class="btn cream" type="button" id="f-in">I\'m back</button>' : ''}</div><p id="f-msg" role="status" class="muted" style="margin-top:10px">${net.away ? 'You are sitting out because time ran out twice.' : S.g ? 'Friends who join now play from the next hand.' : net.on ? 'A hand is being played. You join the next one.' : net.host ? n < 2 ? 'You need at least one more player.' : 'Start when everyone is here.' : 'The host starts the game.'}</p><h3>Players</h3><ul class="people">${net.players.map(p => `<li><span class="mug">${A.person(p.name)}</span><span><b>${esc(p.name)}${p.me ? ' (you)' : ''}</b><small>${[p.host ? 'Host' : '', !p.here ? 'Not connected' : p.away ? 'Sitting out' : ''].filter(Boolean).join('. ')}</small></span><em class="${p.net > 0 ? 'up-n' : p.net < 0 ? 'down-n' : ''}">${p.net ? sign(p.net) : ''}</em></li>`).join('')}</ul><p class="muted">Everyone starts with 2,000 chips. If you run out, you get 2,000 more, and your score remembers it.</p></div>`;
+    const d = $('#d-friends'), scroll = d.open && d.querySelector('.code') ? d.querySelector('.body').scrollTop : 0, n = net.players.filter(p => p.here && !p.away).length, pals = net.players.filter(p => !p.bot).length;
+    d.innerHTML = top(S.g ? 'Your table' : 'Waiting for players') + `<div class="body"><p class="muted">Table code</p><p class="code">${net.code}</p><div class="row"><button class="btn${n < 2 ? ' red' : ''}" type="button" id="f-share">Invite friends</button>${!S.g && net.host && !net.on ? `<button class="btn${n < 2 ? '' : ' red'}" type="button" id="f-start"${n < 2 ? ' disabled' : ''}>Start</button>` : ''}${net.away ? '<button class="btn cream" type="button" id="f-in">I\'m back</button>' : ''}</div><p id="f-msg" role="status" class="muted" style="margin-top:10px">${net.away ? 'You are sitting out because time ran out twice.' : S.g ? 'Friends who join now play from the next hand.' : net.on ? 'A hand is being played. You join the next one.' : net.host ? n < 2 ? 'You need at least one more player. A computer player counts.' : 'Start when everyone is here.' : 'The host starts the game.'}</p><h3>Players</h3><ul class="people">${net.players.map(p => `<li><span class="mug">${A.person(p.name)}</span><span><b>${esc(p.name)}${p.me ? ' (you)' : ''}</b><small>${[p.host ? 'Host' : '', !p.here ? 'Not connected' : p.away ? 'Sitting out' : '', p.bot ? 'Computer' : ''].filter(Boolean).join('. ')}</small></span><em class="${p.net > 0 ? 'up-n' : p.net < 0 ? 'down-n' : ''}">${p.net ? sign(p.net) : ''}</em></li>`).join('')}</ul>${net.host ? `<h3>Computer players</h3><div id="f-bots">${seg('bots', 'Fill empty seats with', Array.from({ length: 7 - pals }, (_, i) => [i, i || 'None']), Math.min(net.bots, 6 - pals))}${seg(...LEVEL.map((x, i) => i ? x : 'botlevel'), net.level)}</div><p class="muted">${S.g ? 'Changes start with the next hand. ' : ''}A computer player gives up the seat when a friend joins a full table.</p>` : ''}<p class="muted">Everyone starts with 2,000 chips. If you run out, you get 2,000 more, and your score remembers it.</p></div>`;
     $('#f-share').onclick = async () => { const url = invite(), text = `Join my Poker Night table. Code ${net.code}`; try { if (navigator.share) await navigator.share({ text, url }); else { await navigator.clipboard.writeText(url); $('#f-msg').textContent = 'Link copied. Send it to your friends.'; } } catch { /* closed without sharing */ } };
+    if ($('#f-bots')) $('#f-bots').onchange = () => sendNet({ t: 'bots', n: +d.querySelector('[name=bots]:checked').value, level: d.querySelector('[name=botlevel]:checked').value });
     if ($('#f-in')) $('#f-in').onclick = () => sendNet({ t: 'in' });
     if ($('#f-start')) $('#f-start').onclick = () => sendNet({ t: 'start' });
-    if (!d.open) show(d);
+    if (!d.open) show(d); else d.querySelector('.body').scrollTop = scroll;
   }
   function endTable(msg) { // back to the player's own game
     const me = net; if (!me) return; net = null; clearTimeout(me.retry); try { me.ws.close(); } catch { /* already closed */ } drawClock(0, 1);
@@ -867,6 +870,87 @@
     if (S.g && S.g.phase !== 'done' && !S.g.seats[ME].folded) return note('Leave the table?', 'You fold this hand and the others play on.', [['Stay', null], ['Leave', out]]);
     out();
   }
+  // Quick reactions: a fixed list, so nobody can write anything unkind.
+  const PHRASES = ['👏 Nice hand', '😮 Wow', '😂 Ha ha', '😅 Unlucky', '🤔 Hmm', '🍀 Good luck', '🙏 Thanks', '🤝 Good game'];
+  const tray = open => { $('#phrases').hidden = !open; $('#b-react').setAttribute('aria-expanded', open); };
+  $('#phrases').innerHTML = PHRASES.map((t, i) => `<button type="button" data-say="${i}">${t}</button>`).join('');
+  $('#b-react').onclick = () => tray($('#phrases').hidden);
+  $('#phrases').onclick = e => { const b = e.target.closest('[data-say]'); if (b) { sendNet({ t: 'say', k: +b.dataset.say }); tray(false); } };
+  function bubble(seat, k) {
+    const g = S.g; if (!g || !g.seats[seat] || !PHRASES[k]) return;
+    document.querySelector(`.bubble[data-i="${seat}"]`)?.remove(); const el = document.createElement('span'), [x, y] = spot(seat); el.className = 'bubble'; el.dataset.i = seat; el.textContent = PHRASES[k];
+    place(el, [Math.max(18, Math.min(82, x)), seat === ME ? 70 : y + (y > 40 ? -13 : 15)]); $('#table').append(el); $('#say').textContent = `${who(seat)}: ${PHRASES[k]}`; setTimeout(() => el.remove(), 3200);
+  }
+
+  // ---------- Online save ----------
+  // The online copy is the main one. The device keeps a working copy, so the game also runs without internet,
+  // and sends changes as soon as it can. A private code, made here, opens the same progress on any device.
+  const OKEY = 'poker-night-online', ABC = 'ABCDEFGHJKMNPQRSTUVWXYZ23456789';
+  let cloud = {}; try { cloud = JSON.parse(localStorage.getItem(OKEY)) || {}; } catch { /* not there yet */ }
+  const random = n => { let t = ''; while (t.length < n) for (const x of crypto.getRandomValues(new Uint8Array(32))) if (x < 248 && t.length < n) t += ABC[x % 31]; return t; };
+  const keepCloud = () => { try { localStorage.setItem(OKEY, JSON.stringify(cloud)); } catch { /* not saved */ } };
+  const spaced = c => c.match(/.{4}/g).join('-'), played = d => d.stats.hands || d.past.length || Object.keys(d.lessons.done).length || d.daily.days || d.tour.played;
+  let edits = 0, busy = false, looked = false, sent = 0, later = 0, trouble = '';
+  const call = (method, code, body, q = '') => fetch(`${NET}/save${q}`, { method, headers: { Authorization: 'Bearer ' + code, ...(body ? { 'Content-Type': 'application/json' } : {}) }, body, cache: 'no-store', signal: AbortSignal.timeout ? AbortSignal.timeout(15000) : undefined });
+  const soon = ms => { clearTimeout(later); later = setTimeout(sync, ms); };
+  function online() { // begins with what is already on this device
+    if (!/^[A-Z2-9]{16}$/.test(cloud.code || '')) cloud = { code: random(16), dev: random(16), rev: 0, dirty: !!(S.g || played(S)), at: 0 };
+    keepCloud();
+    changed = () => { if (cloud.off) return; edits++; if (!cloud.dirty) { cloud.dirty = true; keepCloud(); } if (!later) soon(Math.max(4000, sent + 20000 - Date.now())); };
+  }
+  async function sync() {
+    clearTimeout(later); later = 0; if (busy || paused || cloud.off || !canNet) return;
+    if (navigator.onLine === false) { trouble = 'offline'; return onlineBox(); }
+    busy = true; const at = edits, wasDirty = cloud.dirty; let retry = 0;
+    try {
+      if (!looked && !wasDirty) { // just opened, nothing waiting: is there something newer from another device?
+        const a = await call('GET', cloud.code, null, `?rev=${cloud.rev}`);
+        if (a.status === 200) { const m = await a.json(); if (!take(m)) retry = 5000; else looked = true; }
+        else if (a.status === 204) looked = true; else if (a.status === 404) { looked = true; if (played(S)) cloud.dirty = true; } else throw 0;
+      } else if (wasDirty) {
+        const a = await call('PUT', cloud.code, JSON.stringify({ base: cloud.rev, dev: cloud.dev, data: saved() })); sent = Date.now();
+        if (a.status === 200) { cloud.rev = (await a.json()).rev; cloud.dirty = edits !== at; cloud.at = Date.now(); looked = true; }
+        else if (a.status === 409) { if (!choose(await a.json())) retry = 5000; } else throw 0;
+      }
+      trouble = '';
+    } catch { trouble = navigator.onLine === false ? 'offline' : 'server'; retry = 60000; }
+    busy = false; keepCloud(); onlineBox(); if (paused) return;
+    if (retry) soon(retry); else if (cloud.dirty && !later) soon(Math.max(1000, sent + 20000 - Date.now()));
+  }
+  function take(m) { // put the online progress on this device; false when now is not the moment
+    if (net || replay || document.querySelector('dialog[open]:not(#d-start)')) return false;
+    const d = V.readBackup(JSON.stringify(m.data)); if (!d) return true;
+    clearTimeout(timer); S = d; Object.assign(cloud, { rev: m.rev, dirty: false, at: m.at }); keepCloud(); try { localStorage.setItem(KEY, JSON.stringify(S)); } catch { /* not saved */ }
+    advice = null; fast = false; reveal = false; last = {}; if (S.g) { if ($('#d-start').open) $('#d-start').close(); draw(); go(); } else start(); return true;
+  }
+  function choose(m) { // both this device and another one have moved on
+    if (net || replay || document.querySelector('dialog[open]')) return false;
+    const d = V.readBackup(JSON.stringify(m.data)), hands = x => `${fmt(x.stats.hands)} hand${x.stats.hands === 1 ? '' : 's'}`; if (!d) { cloud.rev = m.rev; return true; }
+    note('Which progress do you want?', `You played on two devices before they could connect. The other device has ${hands(d)}. This one has ${hands(S)}. The one you do not pick is replaced.`, [['Use the other device\'s', () => { cloud.dirty = false; if (!take(m)) { looked = false; soon(3000); } }], ['Keep this one', () => { cloud.rev = m.rev; cloud.dirty = true; keepCloud(); soon(0); }]]); return true;
+  }
+  function onlineBox() { // in Settings
+    const el = $('#on-box'); if (!el) return;
+    const when = cloud.at ? new Date(cloud.at).toLocaleString([], { day: 'numeric', month: 'short', hour: 'numeric', minute: '2-digit' }) : '';
+    if (cloud.off) { put(el, '<p>Online save is off. Your progress is only on this device.</p><div class="row left"><button class="btn slim cream" type="button" id="on-start">Turn it on</button></div>'); $('#on-start').onclick = () => { cloud = {}; online(); cloud.dirty = true; soon(0); onlineBox(); }; return; }
+    const state = !cloud.dirty && cloud.at ? `Saved online, ${when}.` : trouble === 'offline' ? 'You are offline. Your progress goes online when you connect.' : trouble ? 'The online save did not answer. It tries again by itself.' : 'Saving online.';
+    if (!put(el, `<p class="tip" role="status">${state}</p><p class="muted">Your progress is kept online. This device holds only a working copy, so you can play without internet. Only game progress is sent, never your name.</p><p class="muted" style="margin-top:14px">Your save code</p><p class="code small">${spaced(cloud.code)}</p><p class="muted">Keep it in your notes. It opens your progress on another phone or computer, or after you delete the app. Anyone with the code can open it too, so keep it private.</p><div class="row left"><button class="btn slim cream" type="button" id="on-copy">Copy the code</button><button class="btn slim" type="button" id="on-other">Use another code</button></div><p id="on-msg" class="muted" role="status"></p><button class="link" type="button" id="on-off">Delete the online save</button>`)) return;
+    $('#on-copy').onclick = async () => { try { await navigator.clipboard.writeText(spaced(cloud.code)); $('#on-msg').textContent = 'Copied. Paste it into your notes.'; } catch { $('#on-msg').textContent = 'Copying is blocked here. Press and hold the code to copy it.'; } };
+    $('#on-other').onclick = useCode;
+    $('#on-off').onclick = () => note('Delete the online save?', 'The online copy is removed for good and saving online stops. Progress on this device stays.', [['Keep it', null], ['Delete it', async () => { try { const a = await call('DELETE', cloud.code); if (!a.ok) throw 0; clearTimeout(later); later = 0; cloud = { off: true }; keepCloud(); } catch { const m = $('#on-msg'); if (m) m.textContent = 'That did not work. Check your internet and try again.'; } onlineBox(); }]]);
+  }
+  function useCode() {
+    const d = $('#d-online'); d.innerHTML = top('Use your save code') + `<div class="body"><p>Type the code from your other device to continue here with the same progress.</p><label class="field">Save code<input id="c-code" autocomplete="off" autocapitalize="characters" spellcheck="false" maxlength="24" placeholder="XXXX-XXXX-XXXX-XXXX"></label><p id="c-msg" class="tip" role="status"></p><div class="row"><button class="btn red" type="button" id="c-go">Load my progress</button></div></div>`;
+    const say = t => { const m = $('#c-msg'); if (m) m.textContent = t; };
+    $('#c-go').onclick = async () => {
+      const code = $('#c-code').value.toUpperCase().replace(/[^A-Z0-9]/g, ''); if (!/^[A-Z2-9]{16}$/.test(code)) return say('A save code has 16 letters and numbers.');
+      say('Looking'); let m, f; try { const a = await call('GET', code); if (a.status === 404) return say('There is no save with that code.'); if (!a.ok) throw 0; m = await a.json(); f = V.readBackup(JSON.stringify(m.data)); if (!f) throw 0; } catch { return say(navigator.onLine === false ? 'You are offline. Connect first.' : 'The online save did not answer. Try again in a minute.'); }
+      const use = () => { clearTimeout(timer); clearTimeout(later); S = f; paused = true; cloud = { code, dev: cloud.dev || random(16), rev: m.rev, dirty: false, at: m.at }; keepCloud(); try { localStorage.setItem(KEY, JSON.stringify(f)); } catch { /* not saved */ } location.reload(); };
+      if (!played(S)) return use();
+      say(''); note('Replace the progress here?', `The code opens ${fmt(f.stats.hands)} finished hands. This device has ${fmt(S.stats.hands)}.${cloud.off ? ' Progress on this device will be lost.' : ` You can come back to it with the code ${spaced(cloud.code)}.`}`, [['Cancel', null], ['Load it', use]]);
+    };
+    show(d);
+  }
+
   if (canNet) { $('#b-friends').hidden = false; $('#b-friends').onclick = () => friends(); }
 
   $('#b-exit').onclick = leave; $('#b-learn').onclick = () => learn(); $('#b-stats').onclick = () => results(); $('#b-settings').onclick = settings; $('#b-practice').onclick = () => drill();
@@ -879,6 +963,11 @@
     note('Open in another tab', 'The game is running in another tab. Play there, or continue here instead.', [['Continue here', () => location.reload()]]);
   });
   load(); size();
+  if (canNet) {
+    online();
+    addEventListener('online', () => soon(500)); document.addEventListener('visibilitychange', () => { if (document.hidden) { if (cloud.dirty) sync(); } else { looked = false; soon(300); } });
+    soon(300);
+  }
   if (S.g) { draw(); go(); } else start();
   const link = /^#t=([A-Za-z2-9]{5})$/.exec(location.hash); // an invitation link
   if (link) { history.replaceState(null, '', location.pathname + location.search); if (canNet) friends('', link[1].toUpperCase()); }

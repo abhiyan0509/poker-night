@@ -1,4 +1,4 @@
-/* Online tables: one Durable Object per table, talking to the players over WebSockets. */
+/* Online tables, one Durable Object each, talking to the players over WebSockets. And online saves, one object per player. */
 import { DurableObject } from 'cloudflare:workers';
 import * as R from './room.js';
 
@@ -12,6 +12,8 @@ export default {
     if (url.pathname === '/') return new Response('Poker Night tables are running.');
     if (!allowed(req, env)) return new Response('Not allowed', { status: 403 });
     const cors = { 'Access-Control-Allow-Origin': origin, Vary: 'Origin' };
+    if (req.method === 'OPTIONS') return new Response(null, { status: 204, headers: { ...cors, 'Access-Control-Allow-Methods': 'GET, PUT, DELETE', 'Access-Control-Allow-Headers': 'Authorization, Content-Type', 'Access-Control-Max-Age': '86400' } });
+    if (url.pathname === '/save') return save(req, env, url, cors);
     if (url.pathname === '/new' && req.method === 'POST') {
       for (let k = 0; k < 5; k++) { const code = newCode(); if (await env.TABLE.get(env.TABLE.idFromName(code)).open(code)) return Response.json({ code }, { headers: cors }); }
       return new Response('Busy', { status: 503, headers: cors });
@@ -21,6 +23,28 @@ export default {
     return new Response('Not found', { status: 404, headers: cors });
   }
 };
+
+// A save belongs to whoever knows its code. The code travels in a header, never in the address, and only its hash is used here.
+async function save(req, env, url, cors) {
+  const say = (status, body) => body === undefined ? new Response(null, { status, headers: cors }) : Response.json(body, { status, headers: { ...cors, 'Cache-Control': 'no-store' } });
+  const code = /^Bearer ([A-Z2-9]{16})$/.exec(req.headers.get('Authorization') || '')?.[1]; if (!code) return say(400);
+  const hash = [...new Uint8Array(await crypto.subtle.digest('SHA-256', new TextEncoder().encode('poker-night ' + code)))].map(x => x.toString(16).padStart(2, '0')).join(''), box = env.SAVE.get(env.SAVE.idFromName(hash));
+  if (req.method === 'GET') { const s = await box.read(); return !s ? say(404) : s.rev === Number(url.searchParams.get('rev')) ? say(204) : say(200, s); }
+  if (req.method === 'DELETE') { await box.wipe(); return say(204); }
+  if (req.method !== 'PUT' || Number(req.headers.get('Content-Length')) > 1e6) return say(400);
+  const text = await req.text(); if (text.length > 1e6) return say(413);
+  let m; try { m = JSON.parse(text); } catch { return say(400); }
+  if (!m || !Number.isInteger(m.base) || !/^[\w-]{8,64}$/.test(m.dev) || m.data?.v !== 1 || !m.data.stats || !m.data.opts) return say(400);
+  const r = await box.write(m.base, m.dev, m.data); return say(r.ok ? 200 : 409, r.ok ? { rev: r.rev } : r.now);
+}
+export class Save extends DurableObject {
+  async read() { return await this.ctx.storage.get('save') || null; }
+  async write(base, dev, data) { // refused when another device has saved since this one last looked
+    const now = await this.read(); if (now && now.rev !== base && now.dev !== dev) return { ok: false, now };
+    const rev = Math.max(now ? now.rev : 0, base) + 1; await this.ctx.storage.put('save', { rev, dev, at: Date.now(), data }); return { ok: true, rev };
+  }
+  async wipe() { await this.ctx.storage.deleteAll(); }
+}
 
 export class Table extends DurableObject {
   constructor(ctx, env) {
@@ -52,6 +76,8 @@ export class Table extends DurableObject {
     } else if (!a.id || a.old) return;
     else if (m.t === 'act') { if (!R.act(this.r, a.id, m.a, m.seen, now)) return ws.send(JSON.stringify(R.view(this.r, a.id, now))); }
     else if (m.t === 'start') { if (this.r.host !== a.id || !R.start(this.r, now)) return; }
+    else if (m.t === 'say') { const to = R.say(this.r, a.id, m.k, now); if (to) for (const o of this.ctx.getWebSockets()) { const b = o.deserializeAttachment(), x = b?.id && !b.old && to(b.id); if (x) try { o.send(JSON.stringify(x)); } catch { /* closing */ } } return; }
+    else if (m.t === 'bots') { if (!R.setBots(this.r, a.id, m.n, m.level)) return; }
     else if (m.t === 'in') R.sitIn(this.r, a.id);
     else if (m.t === 'leave') { R.gone(this.r, a.id, now, true); ws.serializeAttachment({ ...a, old: true }); ws.close(1000, 'Bye'); }
     else return;

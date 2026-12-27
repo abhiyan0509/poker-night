@@ -5,8 +5,8 @@
   "main": "server/src/index.js",
   "compatibility_date": "2026-01-01",
   "workers_dev": true,
-  "durable_objects": { "bindings": [{ "name": "TABLE", "class_name": "Table" }] },
-  "migrations": [{ "tag": "v1", "new_sqlite_classes": ["Table"] }],
+  "durable_objects": { "bindings": [{ "name": "TABLE", "class_name": "Table" }, { "name": "SAVE", "class_name": "Save" }] },
+  "migrations": [{ "tag": "v1", "new_sqlite_classes": ["Table"] }, { "tag": "v2", "new_sqlite_classes": ["Save"] }],
   // Only the game's own website may use this server.
   "vars": { "ALLOW": "https://abhiyan0509.github.io" }
 }

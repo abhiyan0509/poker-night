@@ -1,6 +1,7 @@
-# Poker Night tables
-The dealer for online tables with friends: it shuffles, keeps every hand secret and tells each player only what they may see.
+# Poker Night online
+Two things for the game, on Cloudflare's free plan: the dealer for tables with friends (`Table`), and each player's online save (`Save`).
 
-[![Deploy to Cloudflare](https://deploy.workers.cloudflare.com/button)](https://deploy.workers.cloudflare.com/?url=https://github.com/abhiyan0509/poker-night/tree/main/server)
-
-`src/engine.js` is a copy of the game's rules, written by `node tools/build.js`. After deploying, put the address in `src/config.js` of the game.
+- Cloudflare builds this from `wrangler.jsonc` in the repository's top folder on every push to main. Its address goes in `src/config.js`.
+- `src/engine.js`, `hands.js` and `brain.js` are copies of the game's own, written by `node tools/build.js`.
+- A save is found by its 16-letter code, which is never stored: only its hash names the object.
+- Try it locally: `cd server && npm install`, then from the top folder `server/node_modules/.bin/wrangler dev --port 8787 --var ALLOW:http://localhost:8123`.
