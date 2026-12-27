@@ -1,0 +1,8 @@
+# Poker Night
+No-Limit Texas Hold'em against computer players, with a coach. Plain web page, no libraries, works offline.
+
+- `src/engine.js` rules, shuffle, hand ranking. `src/brain.js` computer players and coach (they only receive `Poker.viewFor`).
+- `src/app.js` screen, saving. `src/art.js` drawings. `src/sw.js` offline copy.
+- `node tools/build.js` makes `dist/web` (upload this) and `dist/Poker Night.html` (one file, open by double-click).
+- `docs/` is the live website (GitHub Pages): after a build, replace it with `dist/web` and keep `.nojekyll`.
+- `node --test tests/engine.test.js` checks the rules. `node tests/browser.test.js` plays the built game in a browser.
