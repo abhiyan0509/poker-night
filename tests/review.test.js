@@ -1,5 +1,5 @@
 const test = require('node:test'), assert = require('node:assert');
-for (const f of ['hands', 'engine', 'brain', 'review', 'lessons']) require(`../src/${f}.js`);
+for (const f of ['hands', 'engine', 'brain', 'review', 'lessons', 'spots']) require(`../src/${f}.js`);
 const { Poker: P, Brain: B, Review: R } = globalThis;
 const c = s => s ? s.split(' ').map(x => '23456789TJQKA'.indexOf(x[0]) * 4 + 'cdhs'.indexOf(x[1])) : [];
 const C = { type: 'call' }, F = { type: 'fold' };
@@ -77,4 +77,22 @@ test('lessons: questions match their lesson and the coach, examples are true', (
     for (let i = 0; i < 15; i++) { const qs = l.ask(); assert.equal(qs.length, l.id === 'final' ? 10 : 5); for (const q of qs) { if (q.kind === 'pick') { assert.equal(new Set(q.opts).size, q.opts.length); assert(q.opts[q.right] !== undefined); } if (q.kind === 'move') { assert(q.opts.some(o => o.type === q.d.action.type)); const all = [...q.g.deck, ...q.g.board, ...q.g.seats.flatMap(s => s.cards)]; assert.equal(new Set(all).size, all.length); } } } }
   const pct = s => B.handPct(cards(s)), rows = (id, k) => by(id).pages[k].rows.map(r => pct(r[1]));
   rows('starts', 1).forEach(p => assert(p < 0.17)); rows('starts', 2).forEach(p => assert(p > 0.46)); let [a, b] = rows('seat', 1); assert(a > 0.17 && b < 0.17); rows('seat', 2).forEach(p => assert(p < 0.46 && p > 0.17)); const r = rows('raised', 1); assert(r[0] < 0.06 && r[1] > 0.06 && r[1] < 0.17 && r[2] > 0.17);
+});
+
+test('daily challenge: same hands for everyone, streaks count days in a row', () => {
+  const seen = new Set();
+  for (let d = 1; d < 29; d++) for (let k = 0; k < 5; k++) { const day = `2027-02-${String(d).padStart(2, '0')}`, g = R.dailyHand(day, k); assert.deepEqual(g, R.dailyHand(day, k)); assert(B.handPct(g.seats[0].cards) <= 0.32); assert.equal(new Set(g.rec.deck).size, 52); seen.add(g.rec.deck.join()); assert.deepEqual(R.clean({ daily: { day, pts: [], g: JSON.parse(JSON.stringify(g)), mine: [] } }).daily.g, JSON.parse(JSON.stringify(g))); }
+  assert.equal(seen.size, 140); const S = R.clean({}).daily, day = x => { S.day = x; S.pts = []; for (let i = 0; i < 5; i++) assert.equal(R.dailyScore(S, [{ grade: 1, cost: 40 }]), i === 4); };
+  day('2027-02-28'); day('2027-03-01'); assert.equal(S.streak, 2); assert.equal(S.best, 80); assert.equal(R.streakNow(S, '2027-03-02'), 2); assert.equal(R.streakNow(S, '2027-03-03'), 0); day('2027-03-05'); assert.equal(S.streak, 1); assert.equal(S.top, 2);
+});
+test('rating rises when choices cost less, and opponents lean against habits', () => {
+  const at = c => { const s = R.newSkill(); for (let i = 0; i < 200; i++) R.rate(s, c); return R.rating(s); }; assert(at(0) > at(0.1) && at(0.1) > at(0.5) && at(0.5) > at(3)); assert.equal(R.rating(R.newSkill()), null);
+  const g = P.newTable(['You', 'Maya']); P.startHand(g); const v = P.viewFor(g, 1), st = B.styleFor('Maya', 'medium'), me = { ...R.newRead(), hands: 80, played: 24, raised: 10, push: 20, call: 20, faced: 40 };
+  assert(R.adapt(st, { ...me, gave: 32 }, v).bluff > st.bluff); assert(R.adapt(st, { ...me, gave: 6 }, v).bluff < st.bluff); assert.deepEqual(R.adapt(st, R.newRead(), v), st); assert.equal(R.noticed(R.newRead()), null); assert(R.noticed({ ...me, gave: 32 }).length);
+});
+test('famous situations: legal, right cards, prices in the text are true', () => {
+  for (const s of Spots.LIST) { const n = Spots.size(s); assert(n >= 1); assert.equal(Spots.at(s, n), null);
+    for (let k = 0; k < n; k++) { const q = Spots.at(s, k), h = s.holes.map(Spots.cards), b = Spots.cards(s.board); assert.deepEqual([...q.v.hole].sort(), [...h[0]].sort()); assert.deepEqual(q.v.board, b.slice(0, q.v.board.length)); q.g.seats.forEach((x, i) => assert.deepEqual([...x.cards].sort(), [...h[i]].sort()));
+      q.opts.forEach(a => { if (a.type === 'raise') assert(a.to <= q.v.maxTo && (a.to >= q.v.minTo || a.to === q.v.maxTo), s.id + ' ' + a.to); if (a.type === 'fold') assert(!q.v.canCheck); }); assert(q.opts[q.right] && q.why && q.say);
+      const need = /needs?(?: to win(?: only)?)? (\d+)%/.exec(q.why); if (need && q.v.toCall) assert(Math.abs(q.v.toCall / (q.v.pot + q.v.toCall) * 100 - need[1]) < 1, s.id); } }
 });

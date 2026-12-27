@@ -81,6 +81,65 @@
     return `${first} ${second}${third}`;
   }
 
+  // ---------- Opponents that adapt ----------
+  // They watch the same public actions you can watch, and lean against your habits. The effect grows over about 60 hands.
+  const clamp = (x, a, b) => Math.max(a, Math.min(b, x)), sureness = r => clamp((r.hands - 10) / 50, 0, 1);
+  const habitOf = r => ({ gives: r.faced >= 8 ? r.gave / r.faced : 0.45, plays: r.hands ? r.played / r.hands : 0.28, pushes: r.push + r.call >= 8 ? r.push / (r.push + r.call) : 0.5 });
+  function adapt(st, r, v) {
+    const w = sureness(r); if (!w || v.players[0].folded) return st;
+    const h = habitOf(r), alone = v.players.filter((o, i) => i !== v.seat && !o.folded).length === 1;
+    v.known = { seat: 0, wide: Math.pow(clamp(h.plays / 0.28, 0.6, 1.6), w) };
+    return { ...st, bluff: alone ? clamp(st.bluff + w * clamp((h.gives - 0.45) * 2.5, -0.5, 1), 0, 1.5) : st.bluff, aggr: Math.min(1, st.aggr + w * clamp((0.35 - h.gives) * 0.8, 0, 0.2)), sticky: st.sticky + w * clamp((h.pushes - 0.5) * 0.2, -0.05, 0.07) };
+  }
+  function learn(r, g) { watch(r, g, 0); if (r.hands >= 120) for (const k in r) r[k] = Math.round(r[k] / 2); } // recent hands count most
+  function noticed(r) {
+    if (r.hands < 20) return null;
+    const h = habitOf(r), out = [];
+    if (h.gives > 0.55) out.push('You often fold to a bet after the flop, so they bluff you more. Call more when the price is right.');
+    if (h.gives < 0.33) out.push('You rarely fold after the flop, so they bluff less and bet their good hands more. Fold more when the price is wrong.');
+    if (h.plays > 0.4) out.push('You play many hands, so they give your bets less respect.');
+    if (h.plays < 0.17) out.push('You play few hands, so they are careful when you bet. That makes your bluffs work better.');
+    if (h.pushes > 0.68) out.push('You bet and raise a lot, so they call you more often.');
+    if (h.pushes < 0.35) out.push('You mostly call, so when you do bet they believe you.');
+    return out;
+  }
+
+  // ---------- Skill rating ----------
+  // From the average cost of choices made without the coach's help. 1000 is how the Easygoing players choose.
+  const newSkill = () => ({ n: 0, last: [], line: [] });
+  function rating(s) { // the first 40 choices are blended with an average start, so it does not jump about
+    if (s.n < 30) return null;
+    const per100 = (s.last.reduce((a, x) => a + x, 0) + 40 * 0.3) / (s.last.length + 40) * 100;
+    return Math.round(2000 / (1 + per100 / 16) / 10) * 10;
+  }
+  function rate(s, bb) { s.n++; s.last.push(Math.round(Math.min(5, bb) * 10) / 10); if (s.last.length > 300) s.last.shift(); if (s.n >= 30 && s.n % 10 === 0) { s.line.push(rating(s)); if (s.line.length > 200) s.line.shift(); } }
+  const RANKS = [[0, 'Beginner'], [600, 'Learner'], [900, 'Improving'], [1100, 'Solid'], [1300, 'Strong'], [1500, 'Expert']];
+  const rankOf = x => RANKS.filter(r => x >= r[0]).pop()[1];
+
+  // ---------- Daily challenge ----------
+  // The date decides everything: seats, cards and how the computer players lean. Everyone gets the same five hands.
+  const DAY_HANDS = 5;
+  function dice(text) { // a repeatable random source from a piece of text
+    let h = 1779033703; for (const c of text) { h = Math.imul(h ^ c.charCodeAt(0), 3432918353); h = h << 13 | h >>> 19; }
+    return () => { h = h + 0x6D2B79F5 | 0; let t = Math.imul(h ^ h >>> 15, 1 | h); t = t + Math.imul(t ^ t >>> 7, 61 | t) ^ t; return ((t ^ t >>> 14) >>> 0) / 4294967296; };
+  }
+  const dayKey = (d = new Date()) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+  const dayBefore = k => { const [y, m, d] = k.split('-').map(Number); return dayKey(new Date(y, m - 1, d - 1, 12)); };
+  function dailyHand(day, k) {
+    const r = dice(`${day}|${k}`), int = n => Math.floor(r() * n), names = B.PEOPLE.map(p => p.name);
+    for (let i = names.length - 1; i > 0; i--) { const j = int(i + 1); [names[i], names[j]] = [names[j], names[i]]; }
+    const g = P.newTable(['You', ...names.slice(0, 2 + int(4))], {}, int), n = g.seats.length, at = (n - 1 - (g.button + 1) % n) % n; // your place in the deal, after the button moves
+    let deck; do deck = P.shuffledDeck(int); while (B.handPct([deck[51 - at], deck[51 - at - n]]) > 0.32); // only hands worth thinking about
+    return begin(g, 'medium', deck);
+  }
+  const dailyPoints = moves => Math.max(0, 20 - Math.round(moves.reduce((a, m) => a + (m.grade ? m.cost : 0), 0) / 20 * 2)); // two points for each big blind lost to mistakes
+  const newDaily = () => ({ day: '', pts: [], g: null, mine: [], last: '', streak: 0, top: 0, days: 0, best: 0 });
+  const streakNow = (d, today) => d.last === today || d.last === dayBefore(today) ? d.streak : 0;
+  function dailyScore(d, moves) { // after each hand; true when the day is finished
+    d.pts.push(dailyPoints(moves)); if (d.pts.length < DAY_HANDS) return false;
+    d.streak = d.last === dayBefore(d.day) ? d.streak + 1 : 1; d.last = d.day; d.top = Math.max(d.top, d.streak); d.days++; d.best = Math.max(d.best, d.pts.reduce((a, x) => a + x, 0)); return true;
+  }
+
   // ---------- Tournament ----------
   const LEVELS = [[10, 20], [15, 30], [25, 50], [50, 100], [75, 150], [100, 200], [150, 300], [200, 400], [300, 600], [400, 800], [600, 1200], [1000, 2000], [2000, 4000]];
   const HANDS = 8;
@@ -155,8 +214,8 @@
 
   // ---------- Replaying a hand ----------
   // A record holds how the hand started and every action, so the engine can rebuild any moment of it.
-  function begin(g, level) {
-    const deck = P.shuffledDeck(), rec = { names: g.seats.map(s => s.name), stacks: g.seats.map(s => s.stack), button: g.button, sb: g.sb, bb: g.bb, level, deck, acts: [] };
+  function begin(g, level, deck = P.shuffledDeck()) {
+    const rec = { names: g.seats.map(s => s.name), stacks: g.seats.map(s => s.stack), button: g.button, sb: g.sb, bb: g.bb, level, deck, acts: [] };
     P.startHand(g, undefined, deck); g.rec = rec; return g;
   }
   const note = (g, a) => { if (g.rec) g.rec.acts.push(a.type === 'raise' ? Math.floor(a.to) : a.type); };
@@ -204,7 +263,7 @@
   }
   const freshStats = () => ({ hands: 0, won: 0, net: 0, best: 0, vpip: 0, showdowns: 0, sdWon: 0, asked: 0, agreed: 0, pairs: 0, suited: 0, off: 0, lost: 0, judged: 0, line: [0], every: 1 });
   const freshDrills = () => ({ move: { n: 0, right: 0, run: 0, top: 0, last: [] }, odds: { n: 0, right: 0, run: 0, top: 0, last: [] }, winner: { n: 0, right: 0, run: 0, top: 0, last: [] } });
-  const OPTS = { rivals: [4, 1, 2, 3, 5], level: ['easy', 'medium', 'hard'], chips: [2000, 1000, 4000], coach: ['on', 'ask', 'off'], speed: ['normal', 'slow', 'fast'], auto: [false, true], sound: [true, false], four: [false, true], felt: ['green', 'claret', 'navy'], mode: ['cash', 'tour'] };
+  const OPTS = { rivals: [4, 1, 2, 3, 5], level: ['easy', 'medium', 'hard'], chips: [2000, 1000, 4000], coach: ['on', 'ask', 'off'], speed: ['normal', 'slow', 'fast'], auto: [false, true], sound: [true, false], four: [false, true], adapt: [true, false], felt: ['green', 'claret', 'navy'], mode: ['cash', 'tour'] };
   function clean(d) {
     d = d && typeof d === 'object' ? d : {};
     const o = d.opts || {}, s = d.stats || {}, S = { v: 1, opts: {}, stats: freshStats(), g: table(d.g) };
@@ -213,17 +272,22 @@
     S.stats.every = Math.max(1, S.stats.every);
     S.stats.line = list(s.line, 400).map(x => int(x)); if (!S.stats.line.length) S.stats.line = [0];
     S.mine = S.g ? list(d.mine, 60).map(move).filter(Boolean) : [];
-    S.past = list(d.past, 40).filter(h => h && cards(h.hole).length === 2).map(h => { const moves = list(h.moves, 60).map(move).filter(Boolean), rec = record(h.rec, moves.length); return { net: int(h.net), tour: !!h.tour, hole: cards(h.hole), board: cards(h.board).slice(0, 5), end: txt(h.end), text: list(h.text, 200).map(txt), all: list(h.all, 6).map(x => ({ name: txt(x && x.name), cards: cards(x && x.cards), folded: !!(x && x.folded) })), moves, ...(rec ? { rec } : {}) }; });
+    S.past = list(d.past, 40).filter(h => h && cards(h.hole).length === 2).map(h => { const moves = list(h.moves, 60).map(move).filter(Boolean), rec = record(h.rec, moves.length); return { net: int(h.net), tour: !!h.tour, ...(h.daily ? { daily: true } : {}), hole: cards(h.hole), board: cards(h.board).slice(0, 5), end: txt(h.end), text: list(h.text, 200).map(txt), all: list(h.all, 6).map(x => ({ name: txt(x && x.name), cards: cards(x && x.cards), folded: !!(x && x.folded) })), moves, ...(rec ? { rec } : {}) }; });
     S.choices = list(d.choices, 400).filter(e => Array.isArray(e) && TYPES.includes(e[1]) && TYPES.includes(e[2])).map(e => [e[0] ? 1 : 0, e[1], e[2], e[3] ? 1 : 0, Math.max(0, num(e[4]))]);
     S.reads = {}; for (const k in d.reads || {}) { const [n, l] = k.split('|'); if (known(n) && B.LEVELS[l] && d.reads[k]) { const r = newRead(); for (const f in r) r[f] = Math.max(0, int(d.reads[k][f])); S.reads[k] = r; } }
     S.drills = freshDrills(); for (const k in S.drills) { const x = (d.drills || {})[k] || {}, y = S.drills[k]; ['n', 'right', 'run', 'top'].forEach(f => { y[f] = Math.max(0, int(x[f])); }); y.last = list(x.last, 20).map(z => z ? 1 : 0); }
     const L = d.lessons || {}; S.lessons = { done: {}, at: Array.isArray(L.at) && typeof L.at[0] === 'string' ? [L.at[0].slice(0, 12), Math.max(0, int(L.at[1]))] : null };
     for (const k of Object.keys(L.done || {}).slice(0, 40)) if (/^[a-z]{2,12}$/.test(k)) S.lessons.done[k] = Math.max(0, int(L.done[k]));
+    S.me = newRead(); for (const f in S.me) S.me[f] = Math.max(0, int((d.me || {})[f]));
+    const K = d.skill || {}; S.skill = { n: Math.max(0, int(K.n)), last: list(K.last, 300).map(x => clamp(num(x), 0, 5)), line: list(K.line, 200).map(x => clamp(int(x), 0, 2000)) };
+    const D = d.daily || {}, day = x => typeof x === 'string' && /^\d{4}-\d\d-\d\d$/.test(x) ? x : ''; S.daily = newDaily();
+    Object.assign(S.daily, { day: day(D.day), last: day(D.last), pts: list(D.pts, DAY_HANDS).map(x => clamp(int(x), 0, 20)), g: table(D.g) }); for (const f of ['streak', 'top', 'days', 'best']) S.daily[f] = Math.max(0, int(D[f]));
+    S.daily.mine = S.daily.g ? list(D.mine, 60).map(move).filter(Boolean) : [];
     const t = d.tour || {}; S.tour = { played: Math.max(0, int(t.played)), places: [0, 0, 0, 0, 0, 0].map((_, i) => Math.max(0, int(list(t.places, 6)[i]))) };
     return S;
   }
   // A saved file or an old save: returns clean data, or null when it is not from this game.
   function readBackup(text) { try { const d = JSON.parse(text), x = d && d.app === 'poker-night' ? d.data : d; return x && x.v === 1 && x.stats && x.opts ? clean(x) : null; } catch { return null; } }
 
-  root.Review = { begin, note, rebuild, cost, grade, worth, HABITS, habits, newRead, watch, advise, LEVELS, HANDS, levelAt, settle, moveQuestion, oddsQuestion, winnerQuestion, clean, readBackup };
+  root.Review = { adapt, learn, noticed, rate, rating, rankOf, newSkill, DAY_HANDS, dayKey, dayBefore, dice, dailyHand, dailyScore, streakNow, begin, note, rebuild, cost, grade, worth, HABITS, habits, newRead, watch, advise, LEVELS, HANDS, levelAt, settle, moveQuestion, oddsQuestion, winnerQuestion, clean, readBackup };
 })(globalThis);

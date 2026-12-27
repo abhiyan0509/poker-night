@@ -220,3 +220,10 @@ fieldset{border:0;margin:0 0 16px;padding:0}legend{font-weight:700;padding:0;mar
 .replay nav button:not(#b-exit){display:none}.replay nav{width:auto;margin-left:auto}#b-exit{color:#e6d5b3;border:1px solid #d0b98f73;padding-inline:16px}
 .links{display:flex;flex-wrap:wrap;gap:0 24px}.cmp{text-align:center}.cmp small{display:block;color:var(--soft);font-size:14px}
 @media (max-width:560px){.replay #hand-no{display:block;padding-left:12px}}
+/* daily, rating */
+#b-practice{position:relative}#b-practice.dot::after{content:"";position:absolute;right:5px;top:9px;width:7px;height:7px;border-radius:50%;background:var(--brass)}
+.day{padding:10px 0 18px}.day h3{font:400 24px/1.2 Marcellus,Georgia,serif;margin-bottom:8px!important}
+.pips{list-style:none;display:flex;gap:8px;margin:0 0 18px;padding:0}.pips li{flex:1;text-align:center;border:1px solid var(--line);border-radius:12px;padding:10px 2px}.pips b{display:block;font:400 24px/1.2 Marcellus,Georgia,serif;color:var(--soft)}.pips span{font-size:13px;color:var(--soft)}.pips .ok{border-color:#d0b98f73}.pips .ok b{color:#e6d5b3}
+#d-drill .figs{margin-top:24px}
+.skill{padding-bottom:20px;margin-bottom:20px;border-bottom:1px solid var(--line)}.skill .btn{margin-top:12px}.skill .muted{margin-top:8px}
+.big-n{display:flex;align-items:baseline;gap:14px}.big-n b{font:400 52px/1.1 Marcellus,Georgia,serif;color:#e6d5b3}.big-n span{font-size:18px}.plot.low{height:90px;margin-top:8px}

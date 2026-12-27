@@ -28,6 +28,7 @@
         else if (e.t === 'call') stick++;
       }
     }
+    if (v.known && v.known.seat === i && hi < 1) hi = Math.min(1, hi * v.known.wide); // what this opponent has learned about you
     return { hi, lo, agg, stick };
   }
   function hasDraw(h, board) {

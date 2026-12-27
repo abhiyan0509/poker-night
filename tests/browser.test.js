@@ -63,6 +63,21 @@ const jobs = {
     }
     assert.deepEqual(await state(p), was, 'replays never touch results or the real table'); await play(p, 13, random); assert.deepEqual(errs, []);
   },
+  async daily(b) {
+    const c = await b.newContext({ viewport: { width: 390, height: 780 } }), p = await c.newPage(), errs = []; p.on('pageerror', e => errs.push(e.message)); await quick(c); await p.goto('http://localhost:8123/'); await p.click('#b-start'); await p.waitForSelector('[data-a=call]'); const was = await state(p);
+    await p.click('#b-practice'); await p.click('#day-go'); await p.waitForSelector('[data-a=call]'); assert.match(await p.innerText('#coach'), /quiet/); assert.equal(await p.locator('.sug').count(), 0);
+    const now = await state(p); assert.deepEqual(now.g, was.g); await p.reload(); await p.waitForSelector('[data-a=call]'); assert.deepEqual((await state(p)).g, was.g); await p.click('#b-practice'); assert.match(await p.innerText('#day-go'), /Continue/); await p.click('#day-go'); await p.waitForSelector('[data-a=call]');
+    const cards = await p.evaluate(() => [...document.querySelectorAll('.me .card')].map(x => x.getAttribute('aria-label')).join()); assert.equal(cards, now.daily.g.seats[0].cards.map(x => ['Two', 'Three', 'Four', 'Five', 'Six', 'Seven', 'Eight', 'Nine', 'Ten', 'Jack', 'Queen', 'King', 'Ace'][x >> 2] + ' of ' + ['clubs', 'diamonds', 'hearts', 'spades'][x & 3]).join());
+    for (let k = 0; k < 5; k++) { for (let i = 0; i < 400 && !await finish(p); i++) await p.waitForTimeout(25); assert.match(await p.innerText('#actions'), /of 20 points/); await p.click('[data-a=next]'); }
+    await p.waitForSelector('#day-share'); const s = await state(p); assert.equal(s.daily.pts.length, 5); assert.equal(s.daily.streak, 1); assert.equal(s.past.length, 5); assert.equal(s.stats.hands, 0); assert.deepEqual(s.g, was.g); assert(s.skill.n >= 5);
+    assert(!/undefined|NaN|null/.test(await p.innerText('#d-drill'))); await p.click('#day-look'); await p.waitForSelector('[data-t=past][aria-selected=true]'); await p.click('#d-stats .x'); await p.click('#b-practice'); assert(await p.$('[data-t=move][aria-selected=true]')); assert.deepEqual(errs, []);
+    await p.evaluate(() => { const s = JSON.parse(localStorage['poker-night-v1']); s.opts.level = 'hard'; s.skill = { n: 60, last: Array(60).fill(0.1), line: [900, 1000, 1100, 1200] }; s.me = { hands: 60, played: 40, raised: 5, push: 5, call: 30, faced: 40, gave: 5, river: 0, riverWon: 0 }; window.stop(); localStorage['poker-night-v1'] = JSON.stringify(s); }); await p.reload(); await p.click('#b-stats'); assert.match(await p.innerText('.skill'), /1,\d\d0/); await p.click('[data-t=foes]'); assert.match(await p.innerText('#d-stats'), /rarely fold/);
+  },
+  async spots(b) {
+    const c = await b.newContext({ viewport: { width: 390, height: 780 } }), p = await c.newPage(), errs = []; p.on('pageerror', e => errs.push(e.message)); await p.goto('http://localhost:8123/'); await p.click('#b-start'); await p.click('#b-practice'); await p.click('[data-t=spots]'); await p.click('.step-row');
+    for (;;) { const t = await p.innerText('#d-lesson'); assert(!/undefined|NaN|null/.test(t), t); if (await p.$('#d-lesson [data-q]')) await p.click('#d-lesson [data-q]'); else if (!(await p.$('#l-next'))) break; await p.click('#l-next'); }
+    await p.click('#l-list'); assert.equal(await p.locator('.step-row.ok').count(), 10); assert.deepEqual(errs, []);
+  },
   async backup(b) {
     const c = await b.newContext({ acceptDownloads: true }), p = await c.newPage(), errs = []; p.on('pageerror', e => errs.push(e.message)); await quick(c); await p.goto('http://localhost:8123/'); await p.click('#b-start'); await play(p, 6, random);
     await p.evaluate(() => document.querySelector('#d-note[open] .btn')?.click()); await p.waitForSelector('[data-a=next], [data-a=call]'); await p.click('#b-settings'); const [dl] = await Promise.all([p.waitForEvent('download'), p.click('#b-save')]), file = await dl.path(), mine = await state(p);
