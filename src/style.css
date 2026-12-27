@@ -204,3 +204,19 @@ fieldset{border:0;margin:0 0 16px;padding:0}legend{font-weight:700;padding:0;mar
 .c00{background-image:url(img/JC.webp)}.c01{background-image:url(img/JD.webp)}.c02{background-image:url(img/JH.webp)}.c03{background-image:url(img/JS.webp)}.c10{background-image:url(img/QC.webp)}.c11{background-image:url(img/QD.webp)}.c12{background-image:url(img/QH.webp)}.c13{background-image:url(img/QS.webp)}.c20{background-image:url(img/KC.webp)}.c21{background-image:url(img/KD.webp)}.c22{background-image:url(img/KH.webp)}.c23{background-image:url(img/KS.webp)}
 .face-up::after{content:"";position:absolute;left:0;top:0;bottom:0;width:20%;background:var(--card)}
 .btn.red.sug::after,.btn.cream.sug::after{background:#17352b;box-shadow:none}
+/* lessons */
+.step-row{display:flex;align-items:center;gap:14px;width:100%;min-height:64px;padding:10px 0;background:none;border:0;border-top:1px solid var(--line);text-align:left}.body h3+.step-row{border:0}
+.step-row>i{flex:none;width:36px;height:36px;border-radius:50%;display:grid;place-items:center;font:400 17px/1 Marcellus,Georgia,serif;border:1px solid #d0b98f73;color:#e6d5b3}
+.step-row.ok>i{background:var(--metal);color:#141a17;border-color:#0000}.step-row.now>i{box-shadow:0 0 0 3px #d0b98f40;border-color:#e6d5b3}
+.step-row span{flex:1}.step-row b{display:block;font-weight:600;font-size:17px;line-height:1.3}.step-row small{display:block;color:var(--soft);font-size:15px;line-height:1.35}.step-row em{font-style:normal;font-size:14px;color:var(--soft)}
+#l-go{width:100%;margin-top:16px;white-space:normal}.body>.meter{margin-top:12px}
+#d-lesson{height:min(700px,calc(100dvh - 24px))}#d-lesson .body{flex:1;font-size:17px}#d-lesson .body h3{font:400 25px/1.2 Marcellus,Georgia,serif;margin:4px 0 10px}#d-lesson .spot{margin-top:22px}#d-lesson .msg{text-align:left;margin-top:12px}#d-lesson .muted+*{margin-top:10px}
+#d-lesson .top small{display:block;font:500 14px/1.4 Figtree,sans-serif;color:var(--soft)}#d-lesson .top h2{font-size:23px}
+.bar{height:2px;background:#ffffff14;flex:none}.bar i{display:block;height:100%;background:var(--brass)}
+.foot-row{display:flex;gap:10px;padding:12px 16px 16px;border-top:1px solid var(--line);flex:none}
+.end{text-align:center;padding:36px 0}.end>b{font:400 58px/1 Marcellus,Georgia,serif;color:#e6d5b3}.end h3{margin-top:18px!important}.end p{margin-inline:auto}
+#l-why p+p{margin-top:6px}
+/* replay */
+.replay nav button:not(#b-exit){display:none}.replay nav{width:auto;margin-left:auto}#b-exit{color:#e6d5b3;border:1px solid #d0b98f73;padding-inline:16px}
+.links{display:flex;flex-wrap:wrap;gap:0 24px}.cmp{text-align:center}.cmp small{display:block;color:var(--soft);font-size:14px}
+@media (max-width:560px){.replay #hand-no{display:block;padding-left:12px}}

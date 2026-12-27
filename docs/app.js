@@ -1,7 +1,7 @@
 /* The screen: draws the table, takes the player's moves, runs the hand, saves after every step. */
 (function () {
   'use strict';
-  const { Poker: P, Brain: B, Art: A, Review: V } = window;
+  const { Poker: P, Brain: B, Art: A, Review: V, Lessons: T } = window;
   const $ = s => document.querySelector(s);
   const KEY = 'poker-night-v1', ME = 0;
   const fmt = x => Math.abs(x).toLocaleString('en-US'), sign = x => (x > 0 ? '+' : x < 0 ? '−' : '') + fmt(x);
@@ -15,7 +15,9 @@
   let S = V.clean({});
   function load() { try { S = V.clean(JSON.parse(localStorage.getItem(KEY))); } catch { /* unreadable or blocked storage: start fresh */ } }
   let saveOK = true, paused = false;
-  function save() { if (paused) return; try { localStorage.setItem(KEY, JSON.stringify(S)); saveOK = true; } catch { saveOK = false; } }
+  // While a finished hand is replayed, S.g is that replay and the real table waits in replay.live, which is what gets saved.
+  let replay = null;
+  function save() { if (paused) return; try { localStorage.setItem(KEY, JSON.stringify(replay ? { ...S, g: replay.live.g, mine: replay.live.mine } : S)); saveOK = true; } catch { saveOK = false; } }
 
   // ---------- Sound (made on the device, no files) ----------
   // Phones only let sound start from a finished tap (touchend or click), and can stop it again
@@ -78,7 +80,7 @@
   function deal() {
     clearTimeout(timer);
     if (!S.g.tour) S.g.seats.forEach(s => { if (s.stack === 0) s.stack = S.g.buyIn; });
-    P.startHand(S.g);
+    V.begin(S.g, S.opts.level);
     S.mine = []; fast = false; reveal = false; advice = null;
     sound('deal'); save(); draw(true); go();
   }
@@ -91,19 +93,19 @@
     }
     if (g.phase === 'bet') {
       wait(650 + Math.random() * 600, () => {
-        const i = g.turn, d = B.decide(P.viewFor(g, i), B.styleFor(g.seats[i].name, S.opts.level));
+        const i = g.turn, d = B.decide(P.viewFor(g, i), B.styleFor(g.seats[i].name, replay ? replay.h.rec.level : S.opts.level));
         move(d.action);
       });
     } else if (g.phase === 'next') wait(P.isRunout(g) && g.street < 3 ? 1300 : 750, () => {
       gather(); const seen = g.board.length; P.step(g); sound(g.phase === 'done' ? (g.result.won[ME] ? 'win' : 'chip') : 'card', g.board.length - seen);
-      if (g.phase === 'done') record();
+      if (g.phase === 'done' && !replay) record();
       save(); draw(); go();
     });
-    else if (S.opts.auto && !document.querySelector('dialog[open]')) wait(4200, () => { if (S.opts.auto && S.g === g && g.phase === 'done' && !document.querySelector('dialog[open]')) next(); });
+    else if (S.opts.auto && !replay && !document.querySelector('dialog[open]')) wait(4200, () => { if (S.opts.auto && S.g === g && g.phase === 'done' && !document.querySelector('dialog[open]')) next(); });
   }
   function move(action) {
     const g = S.g, i = g.turn;
-    P.act(g, action);
+    V.note(g, action); P.act(g, action);
     const e = g.log.filter(x => x.seat === i && x.t !== 'back').pop();
     sound(e.t === 'fold' ? 'fold' : e.t === 'check' ? 'check' : 'chip');
     $('#say').textContent = line(e);
@@ -114,12 +116,13 @@
     const did = action.type, best = advice.action.type;
     const v = P.viewFor(g, ME), cost = V.cost(v, advice, action), grade = did === best && cost < g.bb * 3 ? 0 : V.grade(cost, g.bb);
     S.mine.push({ street: g.street, did, best, same: did === best, why: explain(advice, v), what: suggest(advice.action, v), mine: suggest(action, v), cost, grade });
-    S.choices.push([g.street ? 1 : 0, best, did, v.toCall ? 1 : 0, grade ? Math.round(cost / g.bb * 10) / 10 : 0]);
+    if (!replay) S.choices.push([g.street ? 1 : 0, best, did, v.toCall ? 1 : 0, grade ? Math.round(cost / g.bb * 10) / 10 : 0]);
     if (S.choices.length > 400) S.choices.shift();
     advice = null; move(action);
   }
   function next() {
     if (S.g.phase !== 'done') return;
+    if (replay) return leave();
     if (S.g.tour) {
       const size = S.g.seats.length, place = V.settle(S.g);
       if (place) return finished(place);
@@ -142,8 +145,21 @@
     if (!g.tour && s.hands % s.every === 0) s.line.push(s.net);
     g.seats.forEach((x, i) => { if (i !== ME) V.watch(S.reads[`${x.name}|${S.opts.level}`] ||= V.newRead(), g, i); });
     if (s.line.length > 400) { s.line = s.line.filter((_, i) => i % 2 === 0); s.every *= 2; }
-    S.past.unshift({ net, tour: !!g.tour, moves: S.mine, hole: h, board: g.board, text: g.log.map(e => line(e)), all: g.seats.map(x => ({ name: x.name, cards: x.cards, folded: x.folded })), end: resultText(g) });
+    S.past.unshift({ net, tour: !!g.tour, moves: S.mine, ...(g.rec ? { rec: g.rec } : {}), hole: h, board: g.board, text: g.log.map(e => line(e)), all: g.seats.map(x => ({ name: x.name, cards: x.cards, folded: x.folded })), end: resultText(g) });
     S.past.length = Math.min(S.past.length, 40);
+  }
+
+  // ---------- Replaying a finished hand ----------
+  function startReplay(h, k) {
+    clearTimeout(timer); document.querySelectorAll('dialog[open]').forEach(d => d.close()); clearTimeout(timer);
+    replay = { h, k, live: replay ? replay.live : { g: S.g, mine: S.mine } };
+    S.g = V.rebuild(h.rec, k); S.mine = []; advice = null; fast = false; reveal = false; more = false; last = {};
+    draw(); go(); $('#say').textContent = `Replay. ${WHEN[S.g.street]}. First time you chose ${lower(h.moves[k].mine || h.moves[k].did)}`;
+  }
+  function leave() {
+    if (!replay) return; clearTimeout(timer);
+    S.g = replay.live.g; S.mine = replay.live.mine; replay = null; advice = null; fast = false; reveal = false; last = {};
+    save(); if (S.g) { last = { no: S.g.handNo, board: S.g.board.length }; draw(); go(); } else { draw(); start(); }
   }
 
   // ---------- Words ----------
@@ -263,13 +279,14 @@
     raiseTo = L.canRaise ? (advice.action.type === 'raise' && S.opts.coach === 'on' ? advice.action.to : L.minTo) : 0;
   }
   function draw(dealt) {
+    document.body.classList.toggle('replay', !!replay); $('#b-exit').hidden = !replay;
     const g = S.g; if (!g) return;
     think();
     document.documentElement.dataset.felt = S.opts.felt; document.body.classList.toggle('four', S.opts.four);
     const done = g.phase === 'done', r = g.result, open = done ? (reveal ? g.seats.map((_, i) => i) : r.shown) : P.isRunout(g) ? g.seats.map((_, i) => i).filter(i => !g.seats[i].folded) : [];
     const toRise = g.tour ? V.HANDS - (g.handNo - 1) % V.HANDS : 0;
-    $('#hand-no').textContent = g.tour ? `Tournament. ${g.seats.length} of ${g.tour.size} left. Blinds ${g.sb} and ${g.bb}, going up ${toRise === 1 ? 'after this hand' : `in ${toRise} hands`}` : `Hand ${S.stats.hands + (done ? 0 : 1)}. Blinds ${g.sb} and ${g.bb}`;
-    put($('#mark'), g.tour ? `Blinds ${fmt(g.sb)} / ${fmt(g.bb)}<small>${g.seats.length} of ${g.tour.size} left</small>` : 'Poker Night');
+    $('#hand-no').textContent = replay ? 'Replaying a past hand' : g.tour ? `Tournament. ${g.seats.length} of ${g.tour.size} left. Blinds ${g.sb} and ${g.bb}, going up ${toRise === 1 ? 'after this hand' : `in ${toRise} hands`}` : `Hand ${S.stats.hands + (done ? 0 : 1)}. Blinds ${g.sb} and ${g.bb}`;
+    put($('#mark'), replay ? 'Replay' : g.tour ? `Blinds ${fmt(g.sb)} / ${fmt(g.bb)}<small>${g.seats.length} of ${g.tour.size} left</small>` : 'Poker Night');
     let hits = null;
     if (done && r.showdown) { hits = new Set(); r.pots.flatMap(p => p.winners).forEach(i => fiveBest(g.seats[i].cards, g.board).forEach(c => hits.add(c))); }
     const mark = c => hits ? (hits.has(c) ? 'hit' : 'dim') : '';
@@ -325,24 +342,26 @@
     const g = S.g, el = $('#coach'), me = g.seats[ME], mode = S.opts.coach, done = g.phase === 'done', mine = g.phase === 'bet' && g.turn === ME;
     el.classList.toggle('open', more);
     const name = handName(me.cards, g.board), head = (t, x = '') => `<div class="headline"><h2>${t}</h2>${x}</div>`;
+    const old = replay && !S.mine.length && replay.h.moves[replay.k], first = old ? `<p>First time you chose <b>${lower(esc(old.mine || old.did))}</b>.${old.grade ? ' Try something better.' : ''}</p>` : '';
     let h;
     if (done) {
       h = head(me.folded ? 'You folded' : name);
       if (S.mine.length) {
         const bad = S.mine.filter(m => m.grade).sort((a, b) => b.cost - a.cost), w = bad[0];
         if (mode !== 'off') {
-          h += w ? `<p><b>${bad.length === 1 ? '1 mistake' : bad.length + ' mistakes'}, about ${fmt(bad.reduce((a, m) => a + m.cost, 0))} chips.</b> ${bad.length > 1 ? 'The costliest: ' : ''}${WHEN[w.street].toLowerCase()} you chose ${lower(w.mine)}. Better: ${lower(w.what)}.</p><p class="long muted">${w.why}</p>` : '<p>No mistakes in this hand.</p>';
+          h += w ? `<p><b>${bad.length === 1 ? '1 mistake' : bad.length + ' mistakes'}, about ${fmt(bad.reduce((a, m) => a + m.cost, 0))} chips.</b> ${bad.length > 1 ? 'The costliest: ' + WHEN[w.street].toLowerCase() : WHEN[w.street]} you chose ${lower(w.mine)}. Better: ${lower(w.what)}.</p><p class="long muted">${w.why}</p>` : '<p>No mistakes in this hand.</p>';
           h += '<p class="long muted">A good choice can still lose a hand. Judge the choice, not the result.</p>';
         }
-        h += '<button class="link" type="button" data-a="review">Review this hand</button>';
+        const rec = !replay && S.past[0] && S.past[0].rec;
+        if (!replay) h += `<div class="links"><button class="link" type="button" data-a="review">Review this hand</button>${w && rec ? '<button class="link" type="button" data-a="again">Replay that choice</button>' : ''}</div>`;
       }
     } else if (!mine) {
       h = head(me.folded ? 'You folded this hand' : name) + `<p class="sub">${me.folded ? 'Watch how the others play it.' : g.board.length ? 'Your best hand so far.' : 'Your two cards.'}</p>`;
-    } else if (mode === 'off') h = head(name) + '<p class="sub">The coach is off. Turn it on in Settings.</p>';
-    else if (mode === 'ask' && !checked) h = head(name, '<button class="btn slim" type="button" data-a="ask">Ask the coach</button>');
+    } else if (mode === 'off') h = head(name) + first + '<p class="sub">The coach is off. Turn it on in Settings.</p>';
+    else if (mode === 'ask' && !checked) h = head(name, '<button class="btn slim" type="button" data-a="ask">Ask the coach</button>') + first;
     else {
       const v = P.viewFor(g, ME), d = advice, chance = d.eq, outs = B.outs(v), left = 52 - 2 - g.board.length;
-      h = head(name) + `<p class="tip">Coach: ${lower(suggest(d.action, v))}</p>`;
+      h = head(name) + first + `<p class="tip">Coach: ${lower(suggest(d.action, v))}</p>`;
       if (d.pct && d.why !== 'odds') { // before the flop: how good are these two cards, and how good must they be here?
         const beat = 1 - d.pct, bar = 1 - d.need;
         h += `<div><div class="meter"><i style="width:${beat * 100}%"></i>${v.canCheck ? '' : `<u style="left:${bar * 100}%"></u>`}</div><div class="key"><span>Beats <b>${pc(beat)}</b> of hands</span>${v.canCheck ? '<span>Free to check</span>' : `<span><b>${pc(bar)}</b> needed here</span>`}</div></div>`;
@@ -365,6 +384,11 @@
   }
   function drawActions() {
     const g = S.g, el = $('#actions'), done = g.phase === 'done', me = g.seats[ME];
+    if (done && replay) {
+      const was = replay.h.net, now = g.result.net[ME], res = x => x > 0 ? `won ${fmt(x)}` : x < 0 ? `lost ${fmt(x)}` : 'broke even';
+      put(el, `<p class="msg">${resultText(g)}</p><p class="cmp">First time you ${res(was)}. This time you ${res(now)}.<small>One result can be luck. The coach judges the choice itself.</small></p><div class="row"><button class="btn slim" type="button" data-a="retry">Try again</button>${reveal ? '' : '<button class="btn slim" type="button" data-a="reveal">Show all cards</button>'}<button class="btn cream" type="button" data-a="next">Back to game</button></div>`);
+      return;
+    }
     if (done) {
       const low = !g.tour && me.stack > 0 && me.stack < g.buyIn / 2, over = g.tour && (me.stack === 0 || g.seats.every((s, i) => i === ME || s.stack === 0));
       put(el, `<p class="msg">${resultText(g)}</p><div class="row">${reveal ? '' : '<button class="btn slim" type="button" data-a="reveal">Show all cards</button>'}${low ? `<button class="btn slim" type="button" data-a="top">Refill to ${fmt(g.buyIn)}</button>` : ''}<button class="btn cream" type="button" data-a="next">${over ? 'See your result' : me.stack ? 'Next hand' : 'Get more chips'}</button></div>`);
@@ -406,9 +430,11 @@
     if (a === 'next' && g.phase === 'done') next();
     if (a === 'skip' && !fast && g.seats[ME].folded && g.phase !== 'done') { fast = true; go(); }
     if (a === 'reveal' && g.phase === 'done') { clearTimeout(timer); reveal = true; draw(); }
-    if (a === 'top' && g.phase === 'done' && !g.tour) { g.seats[ME].stack = Math.max(g.seats[ME].stack, g.buyIn); save(); draw(); }
+    if (a === 'top' && g.phase === 'done' && !g.tour && !replay) { g.seats[ME].stack = Math.max(g.seats[ME].stack, g.buyIn); save(); draw(); }
     if (a === 'ask' && mine) { checked = true; draw(); }
     if (a === 'review' && g.phase === 'done') results('past', 0);
+    if (a === 'retry' && replay) startReplay(replay.h, replay.k);
+    if (a === 'again' && !replay && g.phase === 'done' && S.past[0]?.rec) startReplay(S.past[0], S.mine.reduce((b, m, i) => m.grade && (b < 0 || m.cost > S.mine[b].cost) ? i : b, -1));
     if (a === 'more') { more = !more; draw(); }
   }
   addEventListener('keydown', e => {
@@ -421,7 +447,7 @@
   // ---------- Windows ----------
   const show = d => { if (!d.open) d.showModal(); d.querySelector('.body')?.scrollTo(0, 0); };
   document.querySelectorAll('dialog').forEach(d => {
-    d.addEventListener('click', e => { if (e.target.closest('.x') || (e.target === d && d.id !== 'd-start' && d.id !== 'd-note')) d.close(); });
+    d.addEventListener('click', e => { if (e.target.closest('.x') || (e.target === d && !['d-start', 'd-note', 'd-lesson'].includes(d.id))) d.close(); });
     d.addEventListener('close', () => { if (!d.open) d.innerHTML = ''; if (paused) return; if (S.g && S.g.phase === 'done') go(); if (!S.g && !document.querySelector('dialog[open]')) start(); });
   });
   $('#d-start').addEventListener('cancel', e => { if (!S.g) e.preventDefault(); });
@@ -463,8 +489,8 @@
   }
   function start() {
     const d = $('#d-start'), c = r => A.card(48 + r);
-    d.innerHTML = `<div class="start"><div class="poster"><div class="fan">${A.card(11 * 4 + 3)}${A.card(10 * 4 + 2)}${A.card(9 * 4)}${A.card(12 * 4 + 1)}</div></div><div class="body"><h2 id="t-start">Poker Night</h2><p>Texas Hold'em against computer players, with a coach beside you. The chips are free.</p>${seg(...MODE, S.opts.mode)}${seg(...RIVALS, S.opts.rivals)}${seg(...LEVEL, S.opts.level)}${seg(...COACH, S.opts.coach)}<div class="row"><button class="btn red" type="button" id="b-start">Deal me in</button><button class="btn slim" type="button" id="b-how">How to play</button></div></div></div>`;
-    d.onchange = change; $('#b-start').onclick = () => { d.close(); navigator.storage?.persist?.().catch(() => {}); newTable(); }; $('#b-how').onclick = () => learn('play');
+    d.innerHTML = `<div class="start"><div class="poster"><div class="fan">${A.card(11 * 4 + 3)}${A.card(10 * 4 + 2)}${A.card(9 * 4)}${A.card(12 * 4 + 1)}</div></div><div class="body"><h2 id="t-start">Poker Night</h2><p>Texas Hold'em against computer players, with a coach beside you. The chips are free.</p>${seg(...MODE, S.opts.mode)}${seg(...RIVALS, S.opts.rivals)}${seg(...LEVEL, S.opts.level)}${seg(...COACH, S.opts.coach)}<div class="row"><button class="btn red" type="button" id="b-start">Deal me in</button><button class="btn slim" type="button" id="b-how">Lessons</button></div></div></div>`;
+    d.onchange = change; $('#b-start').onclick = () => { d.close(); navigator.storage?.persist?.().catch(() => {}); newTable(); }; $('#b-how').onclick = () => learn();
     if (S.stats.hands || S.tour.played) { const l = document.createElement('p'); l.className = 'muted'; l.style.cssText = 'margin:14px 0 0'; l.textContent = 'A tournament starts everyone with 1,500 chips. Blinds go up every 8 hands, and the last player left wins.'; d.querySelector('.body').append(l); }
     show(d); $('#b-start').focus();
   }
@@ -507,8 +533,9 @@
   const cards = s => `<span class="cards">${s.split(' ').map(x => A.card('23456789TJQKA'.indexOf(x[0]) * 4 + 'cdhs'.indexOf(x[1]))).join('')}</span>`;
   const RANKING = [['Straight flush', 'Five in a row, all one suit. Ace high is a royal flush.', '9h 8h 7h 6h 5h', '1 in 3,217'], ['Four of a kind', 'All four of one number or face.', 'Qs Qh Qd Qc 4s', '1 in 595'], ['Full house', 'Three of one and two of another.', 'Ks Kh Kd 7c 7h', '1 in 39'], ['Flush', 'Five of one suit, any order.', 'As Js 8s 6s 2s', '1 in 33'], ['Straight', 'Five in a row, mixed suits.', 'Tc 9d 8s 7h 6c', '1 in 22'], ['Three of a kind', 'Three of one number or face.', '8s 8h 8d Kc 3h', '1 in 21'], ['Two pair', 'Two pairs. The higher pair counts first.', 'Js Jd 5h 5c As', '1 in 4'], ['Pair', 'Two alike. The most common hand.', 'Ah Ad 9c 6s 3d', '4 in 9'], ['High card', 'Nothing matches, so the highest card counts.', 'As Qd 9h 6c 3s', '1 in 6']];
   const WORDS = [['Blinds', 'Forced bets from the two players left of the dealer button, so there is always something to win.'], ['Button', 'The dealer disc. It moves one seat every hand. The player on it acts last after the flop, which is a big advantage.'], ['Check', 'Stay in without betting, when nobody has bet yet.'], ['Call', 'Match the current bet.'], ['Raise', 'Make the current bet bigger. It must go up by at least as much as the last raise did.'], ['Fold', 'Give up your cards and any chips you already put in.'], ['Flop, turn, river', 'The shared cards: first three together, then one, then one more.'], ['Pot odds', 'The price of a call compared with the pot. Calling 50 to win 150 costs a quarter of the final 200, so you need to win 25% of the time.'], ['Outs', 'Cards still unseen that would improve your hand.'], ['Draw', 'A hand that is one card short, such as four of one suit.'], ['Kicker', 'The side card that breaks a tie. A pair of aces with a king beats a pair of aces with a nine.'], ['All in', 'Betting everything you have. You can only win from each player as much as you put in.'], ['Side pot', 'Extra chips that a player who is all in cannot win, because they could not match them.'], ['Bluff', 'A bet with a weak hand, hoping everyone folds.'], ['Showdown', 'Everyone left turns over their cards and the best hand wins.'], ['Unmatched chips', 'If nobody can match all of a bet, the extra part goes back to the bettor.']];
-  function learn(t = 'play') {
-    const el = tabs($('#d-learn'), 'Learn', [['play', 'How to play'], ['ranks', 'Hand rankings'], ['starts', 'Starting hands'], ['words', 'Poker words']], t, learn);
+  function learn(t = 'path') {
+    const el = tabs($('#d-learn'), 'Learn', [['path', 'Lessons'], ['play', 'How to play'], ['ranks', 'Hand rankings'], ['starts', 'Starting hands'], ['words', 'Poker words']], t, learn);
+    if (t === 'path') path(el);
     if (t === 'play') el.innerHTML = `<h3>The goal</h3><p>Win the pot, the chips in the middle. You win it by having the best hand at the end, or by betting so that everyone else folds.</p><h3>Your cards</h3><p>You get two cards only you can see. Up to five shared cards are dealt face up. Your hand is the best five out of those seven.</p><h3>A hand, step by step</h3><p>There are up to four rounds of betting: after your two cards, after three shared cards (the flop), after a fourth (the turn) and after a fifth (the river).</p><p>On your turn you can fold, check if nobody has bet, call to match a bet, or raise. A round ends when everyone left has put in the same amount.</p><h3>Playing well as a beginner</h3><p>Fold most hands before the flop. Play more of them when you act late, because you have seen what others did.</p><p>When you do play, raise rather than call. When you face a bet, compare your chance to win with the price of the call.</p><p>The coach draws this as a gold bar and a white line. Before the flop the bar is how good your two cards are, and the line is how good they need to be from your seat. After the flop the bar is your chance to win, and the line is what a call needs. If the bar passes the line, playing on gains chips over time.</p><p>Good choices lose often. Over hundreds of hands they come out ahead.</p><h3>On a keyboard</h3><p>F folds, C checks or calls, R raises, 1 to 4 pick a bet size and N deals the next hand.</p>`;
     if (t === 'ranks') el.innerHTML = `<p class="muted">Best at the top. The odds are for your best hand out of all seven cards.</p><ul class="ranks">${RANKING.map(r => `<li><span><b>${r[0]}</b>${r[1]} <small>About ${r[3]}.</small></span>${cards(r[2])}</li>`).join('')}</ul>`;
     if (t === 'starts') {
@@ -529,15 +556,16 @@
       if (svg) { const w = svg.clientWidth, h = 150, hi = Math.max(0, ...s.line), lo = Math.min(0, ...s.line), y = v => 8 + (hi - v) / (hi - lo || 1) * (h - 16), pt = s.line.map((v, i) => `${(i / (s.line.length - 1) * w).toFixed(1)},${y(v).toFixed(1)}`); svg.setAttribute('viewBox', `0 0 ${w} ${h}`); svg.innerHTML = `<path d="M0 ${y(0)}H${w}" stroke="#56625b" stroke-dasharray="4 5"/><polyline points="${pt.join(' ')}" fill="none" stroke="#d0b98f" stroke-width="2.500" stroke-linejoin="round"/>`; }
     }
     if (t === 'past') {
-      el.innerHTML = S.past.length ? `<p class="muted">${S.past.length === 1 ? 'Your last hand' : `Your last ${S.past.length} hands`}. Open one to review your choices and see every card and move.</p>` + S.past.map((h, i) => `<details${i === open ? ' open' : ''}><summary><span class="cards">${h.hole.map(c => A.card(c)).join('')}<span class="gap"></span>${h.board.map(c => A.card(c)).join('')}</span><b class="${h.net > 0 ? 'up-n' : h.net < 0 ? 'down-n' : ''}">${sign(h.net)}</b></summary><p>${esc(h.end)}</p>${h.moves.length ? `<h3>Your choices</h3><ul class="moves">${h.moves.map(moveRow).join('')}</ul>` : ''}<h3>The hand</h3><p class="muted">Everyone's cards: ${h.all.map(x => `${esc(x.name)} ${x.cards.map(cardText).join(' ')}${x.folded ? ' (folded)' : ''}`).join(', ')}</p><ol>${h.text.map(x => `<li>${esc(x)}</li>`).join('')}</ol></details>`).join('') : '<p>No finished hands yet.</p>';
+      el.innerHTML = S.past.length ? `<p class="muted">${S.past.length === 1 ? 'Your last hand' : `Your last ${S.past.length} hands`}. Open one to review your choices and see every card and move.</p>` + S.past.map((h, i) => `<details${i === open ? ' open' : ''}><summary><span class="cards">${h.hole.map(c => A.card(c)).join('')}<span class="gap"></span>${h.board.map(c => A.card(c)).join('')}</span><b class="${h.net > 0 ? 'up-n' : h.net < 0 ? 'down-n' : ''}">${sign(h.net)}</b></summary><p>${esc(h.end)}</p>${h.moves.length ? `<h3>Your choices</h3><ul class="moves">${h.moves.map((m, k) => moveRow(m, null, h.rec && [i, k])).join('')}</ul>` : ''}<h3>The hand</h3><p class="muted">Everyone's cards: ${h.all.map(x => `${esc(x.name)} ${x.cards.map(cardText).join(' ')}${x.folded ? ' (folded)' : ''}`).join(', ')}</p><ol>${h.text.map(x => `<li>${esc(x)}</li>`).join('')}</ol></details>`).join('') : '<p>No finished hands yet.</p>';
     }
     if (t === 'bad') {
-      const hs = V.habits(S.choices), worst = S.past.flatMap((h, i) => h.moves.filter(m => m.grade).map(m => ({ m, h, i }))).sort((a, b) => b.m.cost - a.m.cost).slice(0, 5), n = S.choices.length;
+      const hs = V.habits(S.choices), worst = S.past.flatMap((h, i) => h.moves.map((m, k) => ({ m, h, i, k })).filter(x => x.m.grade)).sort((a, b) => b.m.cost - a.m.cost).slice(0, 5), n = S.choices.length;
       const per = a => a.length ? a.reduce((x, e) => x + e[4], 0) / a.length * 100 : 0, late = per(S.choices.slice(-50)), early = per(S.choices.slice(0, -50));
-      el.innerHTML = `<h3>Work on this</h3>` + (n < 20 ? `<p>Make ${20 - n} more choices at the table and your habits show up here.</p>` : hs.length ? hs.slice(0, 3).map((h, i) => `<div class="habit"><b>${h.name}</b><p>${h.k} of ${h.n} times, costing about ${fmt(h.bb.toFixed(0) * 1)} big blind${h.bb.toFixed(0) === '1' ? '' : 's'}. ${h.tip}</p>${`<button class="btn slim${i ? '' : ' cream'}" type="button" data-drill="${h.drill}">Practise this</button>`}</div>`).join('') : '<p>No bad habit stands out in your recent choices. Try tougher opponents in Settings.</p>') +
+      el.innerHTML = `<h3>Work on this</h3>` + (n < 20 ? `<p>Make ${20 - n} more choices at the table and your habits show up here.</p>` : hs.length ? hs.slice(0, 3).map((h, i) => `<div class="habit"><b>${h.name}</b><p>${h.k} of ${h.n} times, costing about ${fmt(h.bb.toFixed(0) * 1)} big blind${h.bb.toFixed(0) === '1' ? '' : 's'}. ${h.tip}</p>${`<button class="btn slim${i ? '' : ' cream'}" type="button" data-drill="${h.drill}">Practise this</button>`} <button class="btn slim" type="button" data-lesson="${T.FOR[h.id]}">Take the lesson</button></div>`).join('') : '<p>No bad habit stands out in your recent choices. Try tougher opponents in Settings.</p>') +
         (n >= 100 ? `<p style="margin-top:16px">Your last 50 choices cost ${late.toFixed(0)} big blinds per 100. Before that it was ${early.toFixed(0)}. ${late < early * 0.9 ? 'You are improving.' : late > early * 1.1 ? 'That is a step back, so slow down and check the price.' : 'That is about the same.'}</p>` : '') +
-        `<h3>Costliest recent mistakes</h3>` + (worst.length ? `<ul class="moves">${worst.map(w => moveRow(w.m, w.h)).join('')}</ul>` : '<p>None yet.</p>') + '<p class="muted" style="margin-top:14px">Costs are estimates of what a choice loses on average, compared with the coach\'s pick. They do not depend on who won. A big blind is the larger forced bet, 20 chips in a cash game.</p>';
+        `<h3>Costliest recent mistakes</h3>` + (worst.length ? `<ul class="moves">${worst.map(w => moveRow(w.m, w.h, w.h.rec && [w.i, w.k])).join('')}</ul>` : '<p>None yet.</p>') + '<p class="muted" style="margin-top:14px">Costs are estimates of what a choice loses on average, compared with the coach\'s pick. They do not depend on who won. A big blind is the larger forced bet, 20 chips in a cash game.</p>';
       el.querySelectorAll('[data-drill]').forEach(b => { b.onclick = () => { $('#d-stats').close(); drill('move', b.dataset.drill); }; });
+      el.querySelectorAll('[data-lesson]').forEach(b => { b.onclick = () => { $('#d-stats').close(); lesson(b.dataset.lesson); }; });
     }
     if (t === 'foes') {
       const rs = Object.entries(S.reads).filter(([k]) => k.endsWith('|' + S.opts.level)).map(([k, r]) => [k.split('|')[0], r]).sort((a, b) => b[1].hands - a[1].hands);
@@ -548,20 +576,19 @@
       el.innerHTML = `<h3>How the cards are dealt</h3><p>Every hand uses a full 52-card deck, shuffled with your device's secure random numbers. The order is fixed before anyone acts and never changes with your bets, your chips or your results.</p><p>Computer players decide from their own cards, the shared cards and the betting. They are never given yours. After any hand, press Show all cards to look at what everyone held.</p><h3>Your cards so far</h3><table><thead><tr><th>Two cards</th><th>You got</th><th>Real odds</th></tr></thead><tbody>${row('A pair', s.pairs, '5.9')}${row('Same suit', s.suited, '23.5')}${row('Neither', s.off, '70.6')}</tbody></table><p class="muted" style="margin-top:8px">These numbers jump around at first and settle over hundreds of hands.</p><h3>Test the deck yourself</h3><p>This deals 200,000 hands with the same shuffle and compares them with the known odds.</p><button class="btn cream" type="button" id="b-test" style="margin-top:12px">Deal 200,000 hands</button><div id="test"></div>`;
       $('#b-test').onclick = fairTest;
     }
+    el.querySelectorAll('[data-replay]').forEach(b => { b.onclick = () => { const [i, k] = b.dataset.replay.split(',').map(Number); startReplay(S.past[i], k); }; });
     show($('#d-stats'));
   }
   const GRADES = ['Good', 'Small mistake', 'Mistake', 'Big mistake'];
-  const moveRow = (m, h) => `<li class="q${m.grade}">${h && h.hole ? `<span class="cards">${h.hole.map(c => A.card(c)).join('')}<span class="gap"></span>${h.board.slice(0, [0, 3, 4, 5][m.street]).map(c => A.card(c)).join('')}</span>` : ''}<span class="tag">${m.same || m.grade ? GRADES[m.grade] : m.mine ? 'Close call' : 'Differed'}${m.grade ? `, about ${fmt(m.cost)} chips` : ''}</span><b>${WHEN[m.street]}: ${m.mine ? 'you chose ' + lower(esc(m.mine)) : m.same ? 'same as the coach' : 'you differed'}</b>${m.same ? '' : `<p>${m.grade ? 'Better' : 'The coach would'}${m.grade ? ':' : ''} ${lower(esc(m.what))}.</p>`}<p class="muted">${esc(m.why)}</p></li>`;
+  const moveRow = (m, h, at) => `<li class="q${m.grade}">${h && h.hole ? `<span class="cards">${h.hole.map(c => A.card(c)).join('')}<span class="gap"></span>${h.board.slice(0, [0, 3, 4, 5][m.street]).map(c => A.card(c)).join('')}</span>` : ''}<span class="tag">${m.same || m.grade ? GRADES[m.grade] : m.mine ? 'Close call' : 'Differed'}${m.grade ? `, about ${fmt(m.cost)} chips` : ''}</span><b>${WHEN[m.street]}: ${m.mine ? 'you chose ' + lower(esc(m.mine)) : m.same ? 'same as the coach' : 'you differed'}</b>${m.same ? '' : `<p>${m.grade ? 'Better' : 'The coach would'}${m.grade ? ':' : ''} ${lower(esc(m.what))}.</p>`}<p class="muted">${esc(m.why)}</p>${at ? `<button class="link" type="button" data-replay="${at}">Replay from here</button>` : ''}</li>`;
 
   // ---------- Practice ----------
   let quiz = null;
-  const KINDS = [['move', 'Your move'], ['odds', 'Odds'], ['winner', 'Who wins?']];
-  function drill(kind = 'move', where = '') {
-    const d = $('#d-drill'), el = tabs(d, 'Practice', KINDS, kind, k => drill(k)), q = kind === 'move' ? V.moveQuestion(where) : kind === 'odds' ? V.oddsQuestion() : V.winnerQuestion();
-    quiz = { kind, where, q, done: false };
+  // Any question, for Practice and the lessons: its words and answers, then the verdict on a pick.
+  function pose(q) {
     const row = a => `<div class="deal">${a.map(c => A.card(c)).join('')}</div>`, pair = (t, a) => `<div><b>${t}</b>${row(a)}</div>`;
     let ask, opts;
-    if (kind === 'move') {
+    if (q.kind === 'move') {
       const { v, g } = q, left = v.players.filter((p, i) => i && !p.folded).length, now = [], early = [];
       table = g; v.log.forEach(e => { if (e.t !== 'street' && e.t !== 'back') (e.street === v.street ? now : early).push(line(e)); }); table = null;
       const seat = (g.button === 0 ? 'on the button, so you act last after the flop' : v.log[0].seat === 0 ? 'in the small blind' : v.log[1].seat === 0 ? 'in the big blind' : `${['', 'one seat', 'two seats', 'three seats', 'four seats', 'five seats'][(g.button + g.seats.length) % g.seats.length]} before the button`);
@@ -569,7 +596,27 @@
       opts = q.opts.map(a => suggest(a, v));
     } else if (q.kind === 'price') { ask = `<p class="msg">Your opponent bets ${fmt(q.bet)}. The pot is now ${fmt(q.pot)}.</p><p>How often must you win for a call of ${fmt(q.bet)} to break even?</p>`; opts = q.options.map(x => x + '%'); }
     else if (q.kind === 'outs') { const names = q.cats.map(c => P.CATS[c].toLowerCase()).reverse(); ask = `<div class="spot">${pair('Your cards', q.hole)}${pair('Shared cards', q.board)}</div><p class="msg">What is the chance that the next card gives you a ${names.join(' or a ')}?</p>`; opts = q.options.map(x => x + '%'); }
+    else if (q.kind === 'pick') { ask = `${q.rows.length ? `<div class="spot">${q.rows.map(r => pair(...r)).join('')}</div>` : ''}<p class="msg">${q.ask}</p>`; opts = q.opts; }
     else { ask = `<div class="spot">${pair('Ana', q.a)}${pair('Ben', q.b)}${pair('Shared cards', q.board)}</div><p class="msg">Who has the better hand?</p>`; opts = ['Ana', 'Ben', 'They split it']; }
+    return { ask, opts };
+  }
+  function judge(q, i) {
+    let right, best, why;
+    if (q.kind === 'move') {
+      const bb = q.v.bb; best = q.opts.findIndex(o => o.type === q.d.action.type); right = i === best || (!q.strict && q.costs[i] < bb * 0.5);
+      why = `${i === best ? '' : right ? `Also fine. The coach would ${lower(suggest(q.d.action, q.v))}. ` : `Better: ${lower(suggest(q.d.action, q.v))}. Your pick costs about ${fmt(q.costs[i])} chips on average. `}${explain(q.d, q.v)}`;
+    } else if (q.kind === 'price') { best = q.options.indexOf(q.answer); right = i === best; why = `After you call, the pot is ${fmt(q.pot + q.bet)}. You paid ${fmt(q.bet)} of it, and ${fmt(q.bet)} out of ${fmt(q.pot + q.bet)} is about ${q.answer}%.`; }
+    else if (q.kind === 'outs') { best = q.options.indexOf(q.answer); right = i === best; const n = q.cards.length; why = `${n} of the ${q.left} unseen cards do it: ${q.cards.map(cardText).join(' ')}. That is about ${q.answer}%. For a quick guess, double the number of cards: ${n * 2}%.`; }
+    else if (q.kind === 'pick') { best = q.right; right = i === best; why = q.why; }
+    else { best = q.answer; right = i === best; const x = P.describe(q.x), y = P.describe(q.y); why = q.answer === 2 ? `Both play the same best five: ${lower(x)}.` : x === y ? `Both have ${withHand(q.x)}, so the side cards decide. ${best ? 'Ben' : 'Ana'}'s are higher.` : `Ana has ${withHand(q.x)}. Ben has ${withHand(q.y)}.`; }
+    return { right, best, why };
+  }
+  const colour = (d, i, best, right) => d.querySelectorAll('[data-q]').forEach((b, k) => { b.disabled = k !== best && k !== i; b.classList.toggle('yes', k === best || (right && k === i)); b.classList.toggle('no', !right && k === i); });
+  const KINDS = [['move', 'Your move'], ['odds', 'Odds'], ['winner', 'Who wins?']];
+  function drill(kind = 'move', where = '') {
+    const d = $('#d-drill'), el = tabs(d, 'Practice', KINDS, kind, k => drill(k)), q = kind === 'move' ? V.moveQuestion(where) : kind === 'odds' ? V.oddsQuestion() : V.winnerQuestion();
+    quiz = { kind, where, q, done: false };
+    const { ask, opts } = pose(q);
     const s = S.drills[kind];
     el.innerHTML = `<div class="score" id="score">${scoreText(s)}</div>${where && kind === 'move' ? `<p class="muted">Only ${where === 'pre' ? 'choices before the flop' : 'choices after the flop'}. <button class="link" type="button" id="q-all">Mix them all</button></p>` : ''}${ask}<div class="row answers">${opts.map((o, i) => `<button class="btn" type="button" data-q="${i}">${o}</button>`).join('')}</div><div id="verdict" role="status"></div>`;
     el.querySelectorAll('[data-q]').forEach(b => { b.onclick = () => answer(+b.dataset.q); });
@@ -579,20 +626,58 @@
   const scoreText = s => s.n ? `<span><b>${s.last.reduce((a, b) => a + b, 0)} of ${s.last.length}</b> right lately</span><span><b>${s.run}</b> in a row</span><span><b>${s.top}</b> best run</span>` : '<span>Answer to start your score.</span>';
   function answer(i) {
     if (!quiz || quiz.done) return; quiz.done = true;
-    const { kind, q, where } = quiz, s = S.drills[kind]; let right, best, why;
-    if (kind === 'move') {
-      const bb = q.v.bb; best = q.opts.findIndex(o => o.type === q.d.action.type); right = i === best || q.costs[i] < bb * 0.5;
-      why = `${i === best ? '' : right ? `Also fine. The coach would ${lower(suggest(q.d.action, q.v))}. ` : `Better: ${lower(suggest(q.d.action, q.v))}. Your pick costs about ${fmt(q.costs[i])} chips on average. `}${explain(q.d, q.v)}`;
-    } else if (q.kind === 'price') { best = q.options.indexOf(q.answer); right = i === best; why = `After you call, the pot is ${fmt(q.pot + q.bet)}. You paid ${fmt(q.bet)} of it, and ${fmt(q.bet)} out of ${fmt(q.pot + q.bet)} is about ${q.answer}%.`; }
-    else if (q.kind === 'outs') { best = q.options.indexOf(q.answer); right = i === best; const n = q.cards.length; why = `${n} of the ${q.left} unseen cards do it: ${q.cards.map(cardText).join(' ')}. That is about ${q.answer}%. For a quick guess, double the number of cards: ${n * 2}%.`; }
-    else { best = q.answer; right = i === best; const x = P.describe(q.x), y = P.describe(q.y); why = q.answer === 2 ? `Both play the same best five: ${lower(x)}.` : x === y ? `Both have ${lower(x)}, so the side cards decide. ${best ? 'Ben' : 'Ana'}'s are higher.` : `Ana has ${withHand(q.x)}. Ben has ${withHand(q.y)}.`; }
+    const { kind, q, where } = quiz, s = S.drills[kind], { right, best, why } = judge(q, i);
     s.n++; s.last.push(right ? 1 : 0); if (s.last.length > 20) s.last.shift();
     if (right) { s.right++; s.run++; s.top = Math.max(s.top, s.run); } else s.run = 0;
     save(); sound(right ? 'chip' : 'fold');
     const d = $('#d-drill'); $('#score').innerHTML = scoreText(s);
-    d.querySelectorAll('[data-q]').forEach((b, k) => { b.disabled = k !== best && k !== i; b.classList.toggle('yes', k === best || (right && k === i)); b.classList.toggle('no', !right && k === i); });
+    colour(d, i, best, right);
     $('#verdict').innerHTML = `<p class="tip">${right ? 'Right' : 'Not quite'}</p><p>${why}</p><div class="row" style="justify-content:start;margin-top:14px"><button class="btn cream" type="button" id="q-next" style="max-width:260px">Next question</button></div>`;
     $('#q-next').onclick = () => { drill(kind, where); d.querySelector('[data-q]').focus(); }; $('#q-next').focus(); $('#q-next').scrollIntoView({ block: 'nearest' });
+  }
+
+  // ---------- Lessons ----------
+  const passed = l => (S.lessons.done[l.id] || 0) >= l.need;
+  function path(el) {
+    const all = T.LIST, done = all.filter(passed).length, at = S.lessons.at && all.find(l => l.id === S.lessons.at[0] && !passed(l)), now = at || all.find(l => !passed(l)); let part = '';
+    el.innerHTML = `<p>${done === all.length ? 'You have finished every lesson. Open any of them for new questions.' : done ? `${done} of ${all.length} finished.` : 'Thirteen short lessons, from your first hand to bluffing. Each ends with a few questions.'}</p><div class="meter" aria-hidden="true"><i style="width:${done / all.length * 100}%"></i></div>${now ? `<button class="btn red" type="button" data-l="${now.id}" id="l-go">${at ? 'Continue' : 'Start'}: ${now.name}</button>` : ''}` +
+      all.map((l, i) => { const head = l.part === part ? '' : `<h3>${part = l.part}</h3>`, ok = passed(l); return `${head}<button class="step-row${ok ? ' ok' : l === now ? ' now' : ''}" type="button" data-l="${l.id}"><i aria-hidden="true">${ok ? '✓' : i + 1}</i><span><b>${l.name}</b><small>${l.sum}</small></span><em>${ok ? 'Done' : ''}</em></button>`; }).join('');
+    el.querySelectorAll('[data-l]').forEach(b => { b.onclick = () => lesson(b.dataset.l, at && at.id === b.dataset.l ? S.lessons.at[1] : 0); });
+  }
+  const shut = () => { const d = $('#d-lesson'); d.close(); if ($('#d-learn').open) learn(); };
+  function frame(l, share, html, buttons) {
+    const d = $('#d-lesson');
+    d.innerHTML = top(`<small>Lesson ${T.LIST.indexOf(l) + 1}</small>${l.name}`) + `<div class="bar" aria-hidden="true"><i style="width:${share * 100}%"></i></div><div class="body">${html}</div><div class="foot-row">${buttons}</div>`;
+    d.querySelector('.x').onclick = e => { e.stopPropagation(); shut(); };
+    show(d); return d;
+  }
+  function lesson(id, page = 0) {
+    const l = T.LIST.find(x => x.id === id), n = l.pages.length; if (page >= n) return check(l);
+    const pg = l.pages[page]; S.lessons.at = [id, page]; save();
+    const row = ([t, c, lit]) => { const on = lit ? T.cards(lit) : null; return `<div><b>${t}</b><div class="deal">${T.cards(c).map(x => A.card(x, on ? (on.includes(x) ? 'hit' : 'dim') : '')).join('')}</div></div>`; };
+    const d = frame(l, page / (n + l.need), `<h3>${pg.t}</h3>${pg.p.map(x => `<p>${x}</p>`).join('')}${pg.rows ? `<div class="spot">${pg.rows.map(row).join('')}</div>` : ''}`, `<button class="btn" type="button" id="l-back"${page ? '' : ' disabled'}>Back</button><button class="btn cream" type="button" id="l-next">${page === n - 1 ? 'Start the questions' : 'Next'}</button>`);
+    $('#l-back').onclick = () => lesson(id, page - 1); $('#l-next').onclick = () => lesson(id, page + 1); $('#l-next').focus({ focusVisible: false }); return d;
+  }
+  function check(l) { S.lessons.at = [l.id, l.pages.length]; save(); ask(l, l.ask(), 0, 0); }
+  function ask(l, qs, k, good) {
+    if (k === qs.length) return verdict(l, qs.length, good);
+    const q = qs[k], { ask: text, opts } = pose(q), n = l.pages.length; let open = true;
+    const d = frame(l, (n + k) / (n + qs.length), `<p class="muted">Question ${k + 1} of ${qs.length}</p>${text}<div class="row answers">${opts.map((o, i) => `<button class="btn" type="button" data-q="${i}">${o}</button>`).join('')}</div><div id="l-why" role="status"></div>`, '<button class="btn cream" type="button" id="l-next" disabled>Next</button>');
+    d.querySelectorAll('[data-q]').forEach((b, i) => { b.onclick = () => {
+      if (!open) return; open = false; const { right, best, why } = judge(q, i); if (right) good++; sound(right ? 'chip' : 'fold');
+      colour(d, i, best, right); $('#l-why').innerHTML = `<p class="tip">${right ? 'Right' : 'Not quite'}</p><p>${why}</p>`;
+      const next = $('#l-next'); next.disabled = false; next.onclick = () => ask(l, qs, k + 1, good); next.focus({ focusVisible: false }); $('#l-why').scrollIntoView({ block: 'nearest' });
+    }; });
+  }
+  function verdict(l, n, good) {
+    const ok = good >= l.need, next = T.LIST.find((x, i) => i > T.LIST.indexOf(l) && !passed(x)) || T.LIST.find(x => x !== l && !passed(x));
+    if (ok) { S.lessons.done[l.id] = Math.max(good, S.lessons.done[l.id] || 0); S.lessons.at = null; } else S.lessons.at = [l.id, 0];
+    save(); if (ok) sound('win');
+    const all = T.LIST.every(passed);
+    frame(l, 1, `<div class="end"><b>${good} of ${n}</b><h3>${ok ? (all ? 'You have finished every lesson' : 'Lesson finished') : 'Almost there'}</h3><p>${ok ? (all ? 'Now play. The coach at the table will help you use it all.' : next ? `Next: ${next.name}. ${next.sum}` : '') : `You need ${l.need} right to finish this lesson. The questions change each time.`}</p></div>`,
+      ok ? `<button class="btn" type="button" id="l-list">All lessons</button>${next ? '<button class="btn cream" type="button" id="l-next">Next lesson</button>' : ''}` : '<button class="btn" type="button" id="l-list">Read it again</button><button class="btn cream" type="button" id="l-next">New questions</button>');
+    $('#l-list').onclick = () => { if (!ok) return lesson(l.id); $('#d-lesson').close(); learn(); };
+    if ($('#l-next')) $('#l-next').onclick = () => ok ? lesson(next.id) : check(l);
   }
 
   async function fairTest() {
@@ -609,7 +694,7 @@
     b.disabled = false; b.textContent = 'Deal another 200,000';
     out.innerHTML = `<table><thead><tr><th>Best hand of seven cards</th><th>Dealt</th><th>Real odds</th></tr></thead><tbody>${real.map((r, i) => `<tr><td>${P.CATS[i]}</td><td>${(got[i] / N * 100).toFixed(2)}%</td><td>${r.toFixed(2)}%</td></tr>`).reverse().join('')}</tbody></table><table><thead><tr><th>Four players, nobody folds</th><th>Won</th><th>Fair share</th></tr></thead><tbody>${seat.map((x, i) => `<tr><td>Seat ${i + 1}</td><td>${(x / N * 100).toFixed(1)}%</td><td>25.0%</td></tr>`).join('')}</tbody></table>`;
   }
-  $('#b-learn').onclick = () => learn(); $('#b-stats').onclick = () => results(); $('#b-settings').onclick = settings; $('#b-practice').onclick = () => drill();
+  $('#b-exit').onclick = leave; $('#b-learn').onclick = () => learn(); $('#b-stats').onclick = () => results(); $('#b-settings').onclick = settings; $('#b-practice').onclick = () => drill();
 
   // ---------- Start ----------
   new ResizeObserver(() => { size(); if (S.g) draw(); }).observe($('#table'));

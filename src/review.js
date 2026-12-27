@@ -153,12 +153,40 @@
     }
   }
 
+  // ---------- Replaying a hand ----------
+  // A record holds how the hand started and every action, so the engine can rebuild any moment of it.
+  function begin(g, level) {
+    const deck = P.shuffledDeck(), rec = { names: g.seats.map(s => s.name), stacks: g.seats.map(s => s.stack), button: g.button, sb: g.sb, bb: g.bb, level, deck, acts: [] };
+    P.startHand(g, undefined, deck); g.rec = rec; return g;
+  }
+  const note = (g, a) => { if (g.rec) g.rec.acts.push(a.type === 'raise' ? Math.floor(a.to) : a.type); };
+  // Plays the record up to the player's choice number k (from 0), or as far as it goes.
+  function rebuild(rec, k = Infinity) {
+    const g = P.newTable(rec.names, { sb: rec.sb, bb: rec.bb }); g.button = rec.button; g.seats.forEach((s, i) => { s.stack = rec.stacks[i]; });
+    P.startHand(g, undefined, rec.deck);
+    for (let i = 0; g.phase !== 'done';) {
+      if (g.phase === 'next') { P.step(g); continue; }
+      if ((g.turn === 0 && k-- === 0) || i === rec.acts.length) break;
+      const a = rec.acts[i++]; P.act(g, typeof a === 'number' ? { type: 'raise', to: a } : { type: a });
+    }
+    return g;
+  }
+
   // ---------- Saved data ----------
   // Rebuilds saved data from known fields only, so an old, damaged or edited file cannot break the game.
   const num = (x, d = 0) => Number.isFinite(x) ? x : d, int = (x, d = 0) => Math.round(num(x, d)), txt = x => typeof x === 'string' ? x.slice(0, 600) : '';
   const card = c => Number.isInteger(c) && c >= 0 && c < 52, cards = a => Array.isArray(a) ? a.filter(card).slice(0, 7) : [], list = (a, n) => Array.isArray(a) ? a.slice(0, n) : [];
   const known = n => B.PEOPLE.some(p => p.name === n), TYPES = ['fold', 'call', 'raise'];
   const move = m => m && TYPES.includes(m.did) && TYPES.includes(m.best) ? { street: Math.max(0, Math.min(3, int(m.street))), did: m.did, best: m.best, same: !!m.same, why: txt(m.why), what: txt(m.what), mine: txt(m.mine), cost: Math.max(0, int(m.cost)), grade: Math.max(0, Math.min(3, int(m.grade))) } : null;
+  function record(r, moves) { // a damaged record only loses the replay, never the hand
+    try {
+      const n = r.names.length, whole = x => Number.isInteger(x) && x > 0;
+      if (n < 2 || n > 6 || !r.names.every((x, i) => i ? known(x) : x === 'You') || r.stacks.length !== n || !r.stacks.every(whole) || !whole(r.sb) || !whole(r.bb) || !(r.button >= 0 && r.button < n) || !B.LEVELS[r.level]) return null;
+      if (r.deck.length !== 52 || !r.deck.every(card) || new Set(r.deck).size !== 52 || r.acts.length > 400 || !r.acts.every(a => whole(a) || a === 'call' || a === 'fold')) return null;
+      const x = { names: [...r.names], stacks: [...r.stacks], button: r.button, sb: r.sb, bb: r.bb, level: r.level, deck: [...r.deck], acts: [...r.acts] }, g = rebuild(x);
+      return moves == null || (g.phase === 'done' && g.log.filter(e => e.seat === 0 && ['fold', 'check', 'call', 'bet', 'raise'].includes(e.t)).length === moves) ? x : null;
+    } catch { return null; }
+  }
   function table(g) {
     try {
       if (!g || !['bet', 'next', 'done'].includes(g.phase) || !(g.handNo > 0) || !Array.isArray(g.seats) || g.seats.length < 2 || g.seats.length > 6 || !Array.isArray(g.log)) return null;
@@ -170,6 +198,7 @@
       if (!g.log.every(e => e && typeof e.t === 'string' && (e.amount === undefined || Number.isInteger(e.amount)) && (e.seat === undefined || g.seats[e.seat]) && (e.seats === undefined || (e.seats.length && e.seats.every(i => g.seats[i]))) && (e.cards === undefined || e.cards.every(card)))) return null;
       if (g.phase === 'done') { const r = g.result, ok = a => Array.isArray(a) && a.length === g.seats.length && a.every(Number.isInteger); if (!r || !ok(r.won) || !ok(r.net) || !Array.isArray(r.shown) || !r.pots.length || !r.pots.every(p => Number.isInteger(p.amount) && p.winners.length && p.winners.every(i => g.seats[i]))) return null; if (r.showdown && !r.pots.every(p => p.winners.every(i => Number.isInteger(r.scores[i])))) return null; }
       if (g.tour && !(Number.isInteger(g.tour.size) && g.tour.size >= g.seats.length && g.tour.size <= 6 && g.seats.every((s, i) => !i || (s.pos > 0 && s.pos < g.tour.size)))) return null;
+      if (g.rec) { const r = record(g.rec); if (r) g.rec = r; else delete g.rec; }
       return g;
     } catch { return null; }
   }
@@ -184,15 +213,17 @@
     S.stats.every = Math.max(1, S.stats.every);
     S.stats.line = list(s.line, 400).map(x => int(x)); if (!S.stats.line.length) S.stats.line = [0];
     S.mine = S.g ? list(d.mine, 60).map(move).filter(Boolean) : [];
-    S.past = list(d.past, 40).filter(h => h && cards(h.hole).length === 2).map(h => ({ net: int(h.net), tour: !!h.tour, hole: cards(h.hole), board: cards(h.board).slice(0, 5), end: txt(h.end), text: list(h.text, 200).map(txt), all: list(h.all, 6).map(x => ({ name: txt(x && x.name), cards: cards(x && x.cards), folded: !!(x && x.folded) })), moves: list(h.moves, 60).map(move).filter(Boolean) }));
+    S.past = list(d.past, 40).filter(h => h && cards(h.hole).length === 2).map(h => { const moves = list(h.moves, 60).map(move).filter(Boolean), rec = record(h.rec, moves.length); return { net: int(h.net), tour: !!h.tour, hole: cards(h.hole), board: cards(h.board).slice(0, 5), end: txt(h.end), text: list(h.text, 200).map(txt), all: list(h.all, 6).map(x => ({ name: txt(x && x.name), cards: cards(x && x.cards), folded: !!(x && x.folded) })), moves, ...(rec ? { rec } : {}) }; });
     S.choices = list(d.choices, 400).filter(e => Array.isArray(e) && TYPES.includes(e[1]) && TYPES.includes(e[2])).map(e => [e[0] ? 1 : 0, e[1], e[2], e[3] ? 1 : 0, Math.max(0, num(e[4]))]);
     S.reads = {}; for (const k in d.reads || {}) { const [n, l] = k.split('|'); if (known(n) && B.LEVELS[l] && d.reads[k]) { const r = newRead(); for (const f in r) r[f] = Math.max(0, int(d.reads[k][f])); S.reads[k] = r; } }
     S.drills = freshDrills(); for (const k in S.drills) { const x = (d.drills || {})[k] || {}, y = S.drills[k]; ['n', 'right', 'run', 'top'].forEach(f => { y[f] = Math.max(0, int(x[f])); }); y.last = list(x.last, 20).map(z => z ? 1 : 0); }
+    const L = d.lessons || {}; S.lessons = { done: {}, at: Array.isArray(L.at) && typeof L.at[0] === 'string' ? [L.at[0].slice(0, 12), Math.max(0, int(L.at[1]))] : null };
+    for (const k of Object.keys(L.done || {}).slice(0, 40)) if (/^[a-z]{2,12}$/.test(k)) S.lessons.done[k] = Math.max(0, int(L.done[k]));
     const t = d.tour || {}; S.tour = { played: Math.max(0, int(t.played)), places: [0, 0, 0, 0, 0, 0].map((_, i) => Math.max(0, int(list(t.places, 6)[i]))) };
     return S;
   }
   // A saved file or an old save: returns clean data, or null when it is not from this game.
   function readBackup(text) { try { const d = JSON.parse(text), x = d && d.app === 'poker-night' ? d.data : d; return x && x.v === 1 && x.stats && x.opts ? clean(x) : null; } catch { return null; } }
 
-  root.Review = { cost, grade, worth, HABITS, habits, newRead, watch, advise, LEVELS, HANDS, levelAt, settle, moveQuestion, oddsQuestion, winnerQuestion, clean, readBackup };
+  root.Review = { begin, note, rebuild, cost, grade, worth, HABITS, habits, newRead, watch, advise, LEVELS, HANDS, levelAt, settle, moveQuestion, oddsQuestion, winnerQuestion, clean, readBackup };
 })(globalThis);

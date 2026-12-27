@@ -3,6 +3,7 @@ No-Limit Texas Hold'em against computer players, with a coach. Plain web page, n
 
 - `src/engine.js` rules, shuffle, hand ranking. `src/brain.js` computer players and coach (they only receive `Poker.viewFor`).
 - `src/review.js` mistake costs, habits, opponent reads, practice questions, tournament rules, checking of saved data.
+- `src/lessons.js` the guided lessons and their question makers. Hand replay is `begin`, `note` and `rebuild` in `src/review.js`.
 - `src/app.js` screen, saving. `src/art.js` drawings. `src/sw.js` offline copy.
 - `node tools/build.js` makes `dist/web` (upload this) and `dist/Poker Night.html` (one file, open by double-click).
 - `docs/` is the live website (GitHub Pages): after a build, replace it with `dist/web` and keep `.nojekyll`.

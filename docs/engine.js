@@ -103,11 +103,11 @@
     return a;
   }
 
-  function startHand(g, rnd = randomInt) {
+  function startHand(g, rnd = randomInt, deck = shuffledDeck(rnd)) { // a known deck replays an earlier hand
     if (g.phase !== 'done') throw new Error('Hand still running');
     if (g.seats.some(s => s.stack <= 0)) throw new Error('Every seat needs chips');
     g.handNo++; g.button = left(g, g.button);
-    g.deck = shuffledDeck(rnd); // the whole order is fixed here, before anyone acts
+    g.deck = [...deck]; // the whole order is fixed here, before anyone acts
     Object.assign(g, { board: [], street: 0, log: [], result: null, curBet: g.bb, minRaise: g.bb, lastAgg: -1, phase: 'bet' });
     for (const s of g.seats) Object.assign(s, { cards: [], bet: 0, total: 0, folded: false, allIn: false, acted: false, actedAt: 0, start: s.stack });
     // Two players: the button posts the small blind and acts first before the flop.
@@ -255,5 +255,7 @@
     };
   }
 
-  root.Poker = { randomInt, shuffledDeck, evaluate, describe, category, CATS, ONE, many, newTable, startHand, act, step, legal, viewFor, potOf, pots, isRunout, live };
+  const TEXT = c => (['10', 'J', 'Q', 'K', 'A'][(c >> 2) - 8] || String((c >> 2) + 2)) + '♣♦♥♠'[c & 3];
+
+  root.Poker = { TEXT, randomInt, shuffledDeck, evaluate, describe, category, CATS, ONE, many, newTable, startHand, act, step, legal, viewFor, potOf, pots, isRunout, live };
 })(globalThis);

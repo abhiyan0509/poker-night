@@ -37,6 +37,32 @@ const jobs = {
     for (const k of ['move', 'odds', 'winner']) { await p.click(`#d-drill [data-t=${k}]`); for (let i = 0; i < 12; i++) { await p.locator('[data-q]').nth(i % 2).click(); assert((await p.innerText('#verdict')).length > 30); assert(!/undefined|NaN|null/.test(await p.innerText('#d-drill .body')), await p.innerText('#d-drill .body')); await p.click('#q-next'); } }
     const d = (await state(p)).drills; for (const k in d) { assert.equal(d[k].n, 12); assert.equal(d[k].right, d[k].last.reduce((a, x) => a + x, 0)); } assert.deepEqual(errs, []);
   },
+  async lessons(b) {
+    const c = await b.newContext({ viewport: { width: 390, height: 780 } }), p = await c.newPage(), errs = []; p.on('pageerror', e => errs.push(e.message)); await p.goto('http://localhost:8123/'); await p.click('#b-how');
+    await p.click('#l-go'); await p.click('#l-next'); await p.reload(); await p.click('#b-how'); assert.match(await p.innerText('#l-go'), /Continue/); await p.click('#l-go'); assert.match(await p.innerText('#d-lesson .body'), /Your two cards/); await p.click('#d-lesson .x'); assert(await p.$('#d-learn[open]'));
+    const n = await p.evaluate(() => { Lessons.LIST.forEach(l => { l.need = 1; }); return Lessons.LIST.length; }); await p.click('#l-go');
+    for (;;) { // needing one right answer, first options get through every lesson
+      const t = await p.innerText('#d-lesson'); assert(!/undefined|NaN|null/.test(t), t); assert(await p.evaluate(() => document.querySelector('#d-lesson .body').scrollWidth <= document.querySelector('#d-lesson .body').clientWidth), 'too wide: ' + t);
+      if (await p.$('#d-lesson [data-q]')) { await p.click('#d-lesson [data-q]'); assert((await p.innerText('#l-why')).length > 25); }
+      if (await p.$('.end') && !(await p.$('#l-next'))) break; await p.click('#l-next');
+    }
+    await p.click('#l-list'); assert.equal(await p.locator('.step-row.ok').count(), n); assert.equal(Object.keys((await state(p)).lessons.done).length, n); await p.click('#d-learn .x'); await p.waitForSelector('#d-start[open]'); assert.deepEqual(errs, []);
+  },
+  async replay(b) {
+    const c = await b.newContext({ viewport: { width: 390, height: 780 } }), p = await c.newPage(), errs = []; p.on('pageerror', e => errs.push(e.message)); await quick(c); await p.addInitScript(opts({ speed: 'fast', rivals: 3 }));
+    await p.goto('http://localhost:8123/'); await p.click('#b-start'); await play(p, 12, random); await p.evaluate(() => document.querySelector('#d-note[open] .btn')?.click()); await p.waitForSelector('[data-a=next], [data-a=call]');
+    if (await p.$('[data-a=next]')) { await p.click('[data-a=next]'); await p.evaluate(() => document.querySelector('#d-note[open] .btn')?.click()); await p.waitForSelector('[data-a=next], [data-a=call]'); }
+    const was = await state(p); assert(was.past.every(h => h.rec), 'every hand can be replayed');
+    for (let i = 0; i < 6; i++) {
+      await p.click('#b-stats'); await p.click('#d-stats [data-t=past]'); await p.evaluate(i => { const b = document.querySelectorAll('[data-replay]'); b[(i * 5) % b.length].click(); }, i);
+      await p.waitForSelector('.replay #b-exit'); assert.match(await p.innerText('#coach'), /First time you chose/); assert(!(await p.isVisible('#b-settings')));
+      if (i === 1) { await p.reload(); await p.waitForSelector('[data-a=call],[data-a=next]'); assert(!(await p.isVisible('#b-exit'))); assert.deepEqual(await state(p), was); continue; }
+      if (i === 2) { await p.click('#b-exit'); assert.deepEqual((await state(p)).g, was.g); continue; }
+      await p.evaluate(() => document.querySelector('[data-a=call]').click()); for (let k = 0; k < 400 && !await finish(p); k++) await p.waitForTimeout(25);
+      assert.match(await p.innerText('#actions'), /First time you .* This time you/); await p.click('[data-a=retry]'); await p.waitForSelector('[data-a=call]'); await p.click('#b-exit');
+    }
+    assert.deepEqual(await state(p), was, 'replays never touch results or the real table'); await play(p, 13, random); assert.deepEqual(errs, []);
+  },
   async backup(b) {
     const c = await b.newContext({ acceptDownloads: true }), p = await c.newPage(), errs = []; p.on('pageerror', e => errs.push(e.message)); await quick(c); await p.goto('http://localhost:8123/'); await p.click('#b-start'); await play(p, 6, random);
     await p.evaluate(() => document.querySelector('#d-note[open] .btn')?.click()); await p.waitForSelector('[data-a=next], [data-a=call]'); await p.click('#b-settings'); const [dl] = await Promise.all([p.waitForEvent('download'), p.click('#b-save')]), file = await dl.path(), mine = await state(p);

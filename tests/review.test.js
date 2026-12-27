@@ -1,5 +1,5 @@
 const test = require('node:test'), assert = require('node:assert');
-for (const f of ['hands', 'engine', 'brain', 'review']) require(`../src/${f}.js`);
+for (const f of ['hands', 'engine', 'brain', 'review', 'lessons']) require(`../src/${f}.js`);
 const { Poker: P, Brain: B, Review: R } = globalThis;
 const c = s => s ? s.split(' ').map(x => '23456789TJQKA'.indexOf(x[0]) * 4 + 'cdhs'.indexOf(x[1])) : [];
 const C = { type: 'call' }, F = { type: 'fold' };
@@ -60,4 +60,21 @@ test('saved data: first-version saves are kept, damaged files are refused or rep
   for (const bad of ['', 'x', '[]', '{}', 'null', '{"v":2}', '{"app":"poker-night"}']) assert.equal(R.readBackup(bad), null);
   for (const k of Object.keys(g)) for (const x of [null, 'x', -1, [], {}]) R.clean({ ...old, g: { ...g, [k]: x } });
   assert.equal(R.clean({ ...old, g: { ...g, seats: [{ ...g.seats[0], name: '<img>' }, g.seats[1]] } }).g, null);
+});
+
+test('a finished hand can be rebuilt exactly, at every choice', () => {
+  for (let h = 0; h < 200; h++) {
+    const g = P.newTable(['You', 'Maya', 'Rosa', 'Dex'].slice(0, 2 + h % 3)); R.begin(g, 'medium'); const seen = [];
+    while (g.phase !== 'done') { if (g.phase === 'next') { P.step(g); continue; } if (g.turn === 0) seen.push(JSON.stringify(P.viewFor(g, 0))); const L = P.legal(g), r = Math.random(), a = r < 0.15 && !L.canCheck ? F : r < 0.4 && L.canRaise ? { type: 'raise', to: L.minTo } : C; R.note(g, a); P.act(g, a); }
+    seen.forEach((v, k) => assert.equal(JSON.stringify(P.viewFor(R.rebuild(g.rec, k), 0)), v)); const z = R.rebuild(g.rec); assert.deepEqual(z.result, g.result);
+    const move = { street: 0, did: 'call', best: 'call' }, past = [{ hole: g.seats[0].cards, board: g.board, moves: seen.map(() => move), rec: g.rec }];
+    assert.deepEqual(R.clean({ past }).past[0].rec, g.rec); assert.equal(R.clean({ past: [{ ...past[0], rec: { ...g.rec, deck: [1] } }] }).past[0].rec, undefined); assert.equal(R.clean({ past: [{ ...past[0], moves: [...past[0].moves, move] }] }).past[0].rec, undefined);
+  }
+});
+test('lessons: questions match their lesson and the coach, examples are true', () => {
+  const { LIST, cards, FOR } = Lessons, by = id => LIST.find(l => l.id === id); assert.equal(new Set(LIST.map(l => l.id)).size, LIST.length); Object.values(FOR).forEach(id => assert(by(id)));
+  for (const l of LIST) { l.pages.forEach(p => (p.rows || []).forEach(([, c, lit]) => { const x = cards(c); assert(x.every(n => n >= 0 && n < 52) && new Set(x).size === x.length); if (lit) cards(lit).forEach(n => assert(x.includes(n))); }));
+    for (let i = 0; i < 15; i++) { const qs = l.ask(); assert.equal(qs.length, l.id === 'final' ? 10 : 5); for (const q of qs) { if (q.kind === 'pick') { assert.equal(new Set(q.opts).size, q.opts.length); assert(q.opts[q.right] !== undefined); } if (q.kind === 'move') { assert(q.opts.some(o => o.type === q.d.action.type)); const all = [...q.g.deck, ...q.g.board, ...q.g.seats.flatMap(s => s.cards)]; assert.equal(new Set(all).size, all.length); } } } }
+  const pct = s => B.handPct(cards(s)), rows = (id, k) => by(id).pages[k].rows.map(r => pct(r[1]));
+  rows('starts', 1).forEach(p => assert(p < 0.17)); rows('starts', 2).forEach(p => assert(p > 0.46)); let [a, b] = rows('seat', 1); assert(a > 0.17 && b < 0.17); rows('seat', 2).forEach(p => assert(p < 0.46 && p > 0.17)); const r = rows('raised', 1); assert(r[0] < 0.06 && r[1] > 0.06 && r[1] < 0.17 && r[2] > 0.17);
 });
