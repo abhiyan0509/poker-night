@@ -18,20 +18,41 @@
   function save() { if (paused) return; try { localStorage.setItem(KEY, JSON.stringify(S)); saveOK = true; } catch { saveOK = false; } }
 
   // ---------- Sound (made on the device, no files) ----------
-  let ac = null;
-  function tone(f, t0, len, vol, type = 'sine') { const o = ac.createOscillator(), g = ac.createGain(), t = ac.currentTime + t0; o.type = type; o.frequency.value = f; g.gain.setValueAtTime(vol, t); g.gain.exponentialRampToValueAtTime(0.0001, t + len); o.connect(g).connect(ac.destination); o.start(t); o.stop(t + len); }
-  function hiss(t0, len, vol, freq) { const n = Math.floor(ac.sampleRate * len), b = ac.createBuffer(1, n, ac.sampleRate), d = b.getChannelData(0); for (let i = 0; i < n; i++) d[i] = (Math.random() * 2 - 1) * (1 - i / n) ** 2; const s = ac.createBufferSource(), f = ac.createBiquadFilter(), g = ac.createGain(); s.buffer = b; f.type = 'bandpass'; f.frequency.value = freq; f.Q.value = 0.8; g.gain.value = vol; s.connect(f).connect(g).connect(ac.destination); s.start(ac.currentTime + t0); }
-  function sound(k) {
-    if (!S.opts.sound || !ac || ac.state !== 'running' || document.hidden) return;
-    if (k === 'card') hiss(0, 0.07, 0.35, 3200);
-    if (k === 'deal') for (let i = 0; i < 4; i++) hiss(i * 0.09, 0.06, 0.25, 3000 + i * 150);
-    if (k === 'chip') { for (let i = 0; i < 3; i++) { tone(2600 + i * 340, i * 0.045, 0.06, 0.05, 'triangle'); hiss(i * 0.045, 0.03, 0.12, 5200); } }
-    if (k === 'check') { hiss(0, 0.05, 0.6, 240); hiss(0.11, 0.05, 0.5, 220); }
-    if (k === 'fold') hiss(0, 0.12, 0.16, 1500);
-    if (k === 'turn') tone(740, 0, 0.16, 0.05);
-    if (k === 'win') [523, 659, 784].forEach((f, i) => tone(f, i * 0.09, 0.5, 0.07, 'triangle'));
+  // Phones only let sound start from a finished tap (touchend or click), and can stop it again
+  // after a call or a switch to another app, so every tap checks that it is still running.
+  let ac = null, out = null, asked = 0, queued = null;
+  function wake() {
+    if (!S.opts.sound) return;
+    try {
+      // iPhones sometimes leave a sound engine stuck: if it ignored an earlier tap, start a new one.
+      if (ac && (ac.state === 'closed' || (ac.state !== 'running' && asked && Date.now() - asked > 1200))) { ac.onstatechange = null; ac.close().catch(() => {}); ac = null; }
+      if (!ac) {
+        ac = new (window.AudioContext || window.webkitAudioContext)(); asked = 0;
+        const limit = ac.createDynamicsCompressor(); limit.threshold.value = -10; limit.ratio.value = 12; limit.attack.value = 0.002; limit.release.value = 0.12;
+        out = ac.createGain(); out.gain.value = 2.6; out.connect(limit).connect(ac.destination);
+        ac.onstatechange = flush;
+      }
+      if (ac.state !== 'running') { asked ||= Date.now(); ac.resume().then(flush, () => {}); } else asked = 0;
+    } catch { /* no sound here */ }
   }
-  addEventListener('pointerdown', () => { if (!S.opts.sound) return; try { ac ||= new (window.AudioContext || window.webkitAudioContext)(); if (ac.state !== 'running') ac.resume(); } catch { /* no sound here */ } });
+  function flush() { // play what was asked for while the engine was starting
+    if (!ac || ac.state !== 'running') return;
+    asked = 0; const q = queued; queued = null; if (q && Date.now() - q.at < 1500) sound(q.k);
+  }
+  for (const t of ['touchend', 'click', 'keydown']) addEventListener(t, wake, { capture: true, passive: true });
+  function tone(f, t0, len, vol, type = 'sine') { const o = ac.createOscillator(), g = ac.createGain(), t = ac.currentTime + t0; o.type = type; o.frequency.value = f; g.gain.setValueAtTime(vol, t); g.gain.exponentialRampToValueAtTime(0.0001, t + len); o.connect(g).connect(out); o.start(t); o.stop(t + len); }
+  function hiss(t0, len, vol, freq) { const n = Math.floor(ac.sampleRate * len), b = ac.createBuffer(1, n, ac.sampleRate), d = b.getChannelData(0); for (let i = 0; i < n; i++) d[i] = (Math.random() * 2 - 1) * (1 - i / n) ** 2; const s = ac.createBufferSource(), f = ac.createBiquadFilter(), g = ac.createGain(); s.buffer = b; f.type = 'bandpass'; f.frequency.value = freq; f.Q.value = 0.7; g.gain.value = vol; s.connect(f).connect(g).connect(out); s.start(ac.currentTime + t0); }
+  function sound(k) {
+    if (!S.opts.sound || !ac || document.hidden) return;
+    if (ac.state !== 'running') { queued = { k, at: Date.now() }; return; }
+    if (k === 'card') hiss(0, 0.09, 0.5, 2400);
+    if (k === 'deal') for (let i = 0; i < 6; i++) hiss(i * 0.09, 0.08, 0.45, 2200 + i * 130);
+    if (k === 'chip') { for (let i = 0; i < 4; i++) { tone(2300 + i * 310, i * 0.05, 0.07, 0.1, 'triangle'); hiss(i * 0.05, 0.035, 0.3, 4200); } }
+    if (k === 'check') for (const t of [0, 0.13]) { tone(190, t, 0.09, 0.3, 'triangle'); hiss(t, 0.05, 0.7, 700); } // a knock, pitched so phone speakers can play it
+    if (k === 'fold') hiss(0, 0.16, 0.4, 1300);
+    if (k === 'turn') { tone(740, 0, 0.18, 0.12, 'triangle'); tone(988, 0.1, 0.22, 0.12, 'triangle'); }
+    if (k === 'win') [523, 659, 784, 1047].forEach((f, i) => tone(f, i * 0.1, 0.6, 0.13, 'triangle'));
+  }
 
   // ---------- Hand flow ----------
   let timer = 0, fast = false, advice = null, raiseTo = 0, reveal = false, checked = false;
@@ -430,6 +451,7 @@
     const was = S.opts[name];
     S.opts[name] = typeof was === 'number' ? +value : typeof was === 'boolean' ? value === 'true' : value;
     save(); if (S.g) draw();
+    if (name === 'sound' && S.opts.sound) { wake(); sound('deal'); }
   }
   function start() {
     const d = $('#d-start'), c = r => A.card(48 + r);
@@ -440,7 +462,13 @@
   }
   function settings() {
     const d = $('#d-settings'), o = S.opts;
-    d.innerHTML = top('Settings') + `<div class="body">${seg(...COACH, o.coach)}${seg(...LEVEL, o.level)}${seg('speed', 'Speed', [['slow', 'Slow'], ['normal', 'Normal'], ['fast', 'Fast']], o.speed)}${seg('auto', 'Next hand', [[false, 'Wait for me'], [true, 'Deal by itself']], o.auto)}${seg('sound', 'Sound', [[true, 'On'], [false, 'Off']], o.sound)}${seg('four', 'Suit colours', [[false, 'Two colours'], [true, 'Four colours']], o.four)}${seg('felt', 'Table', [['green', 'Green'], ['claret', 'Claret'], ['navy', 'Navy']], o.felt)}<h3>New table</h3>${seg(...MODE, o.mode)}${seg(...RIVALS, o.rivals)}${seg('chips', 'Starting chips in a cash game', [[1000, '1,000'], [2000, '2,000'], [4000, '4,000']], o.chips)}<p class="muted">You get new opponents and fresh chips. Your results are kept. In a tournament everyone starts with 1,500, blinds go up every 8 hands and the last player left wins. A hand or tournament in progress is cancelled.</p><div class="row" style="margin-top:12px"><button class="btn red" type="button" id="b-new">Start new table</button></div><h3>Your progress</h3><p class="muted">${saveOK ? 'Your game saves by itself on this device.' : 'This browser is blocking saved data, so your game will be lost when you close it.'} To move it to another phone or browser, save a copy here and load it there.</p><div class="row" style="margin-top:12px;justify-content:start"><button class="btn slim" type="button" id="b-save">Save a copy</button><label class="btn slim file">Load a copy<input type="file" id="b-load" accept=".json,application/json"></label></div><p id="copy-msg" class="muted" role="status" style="margin-top:10px"></p></div>`;
+    d.innerHTML = top('Settings') + `<div class="body">${seg(...COACH, o.coach)}${seg(...LEVEL, o.level)}${seg('speed', 'Speed', [['slow', 'Slow'], ['normal', 'Normal'], ['fast', 'Fast']], o.speed)}${seg('auto', 'Next hand', [[false, 'Wait for me'], [true, 'Deal by itself']], o.auto)}${seg('sound', 'Sound', [[true, 'On'], [false, 'Off']], o.sound)}<p class="test"><button class="btn slim" type="button" id="b-sound">Play a test sound</button><span id="sound-msg" class="muted" role="status"></span></p>${seg('four', 'Suit colours', [[false, 'Two colours'], [true, 'Four colours']], o.four)}${seg('felt', 'Table', [['green', 'Green'], ['claret', 'Claret'], ['navy', 'Navy']], o.felt)}<h3>New table</h3>${seg(...MODE, o.mode)}${seg(...RIVALS, o.rivals)}${seg('chips', 'Starting chips in a cash game', [[1000, '1,000'], [2000, '2,000'], [4000, '4,000']], o.chips)}<p class="muted">You get new opponents and fresh chips. Your results are kept. In a tournament everyone starts with 1,500, blinds go up every 8 hands and the last player left wins. A hand or tournament in progress is cancelled.</p><div class="row" style="margin-top:12px"><button class="btn red" type="button" id="b-new">Start new table</button></div><h3>Your progress</h3><p class="muted">${saveOK ? 'Your game saves by itself on this device.' : 'This browser is blocking saved data, so your game will be lost when you close it.'} To move it to another phone or browser, save a copy here and load it there.</p><div class="row" style="margin-top:12px;justify-content:start"><button class="btn slim" type="button" id="b-save">Save a copy</button><label class="btn slim file">Load a copy<input type="file" id="b-load" accept=".json,application/json"></label></div><p id="copy-msg" class="muted" role="status" style="margin-top:10px"></p></div>`;
+    $('#b-sound').onclick = () => {
+      const say = t => { const m = $('#sound-msg'); if (m) m.textContent = t; };
+      if (!S.opts.sound) return say('Sound is off. Turn it on first.');
+      say(''); ['deal', 'chip', 'win'].forEach((k, i) => setTimeout(() => sound(k), i * 750));
+      setTimeout(() => say(ac && ac.state === 'running' ? 'Playing now. If you hear nothing, check the volume while it plays, and Bluetooth.' : 'Your phone has not allowed sound yet. Tap the button once more.'), 900);
+    };
     $('#b-save').onclick = saveCopy; $('#b-load').onchange = loadCopy;
     d.onchange = change; $('#b-new').onclick = () => { d.close(); newTable(); };
     show(d);

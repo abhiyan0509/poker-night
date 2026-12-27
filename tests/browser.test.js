@@ -15,6 +15,12 @@ const finish = p => p.evaluate(() => { // play one hand quickly by calling and c
   const q = s => document.querySelector(s); (q('[data-a=skip]') || q('[data-a=call]'))?.click(); return !!q('[data-a=next]'); });
 const quick = c => c.addInitScript(() => { const t = window.setTimeout; window.setTimeout = (f, ms, ...a) => t(f, ms / 25, ...a); });
 const jobs = {
+  async sound(b) { // iPhone rule: sound may only start inside a finished tap; here the first engine also never starts
+    const c = await b.newContext({ viewport: { width: 390, height: 780 }, hasTouch: true, isMobile: true }), p = await c.newPage(), errs = []; p.on('pageerror', e => errs.push(e.message));
+    await p.addInitScript(() => { let n = 0; const A = AudioContext; window.AudioContext = class extends A { constructor() { super(); this.id = ++n; super.suspend(); window.engine = this; } get state() { return this.ok ? super.state : 'suspended'; } resume() { if (!['touchend', 'click'].includes(window.event?.type) || this.id === 1) return new Promise(() => {}); this.ok = true; return super.resume(); } }; const st = AudioBufferSourceNode.prototype.start; window.played = 0; AudioBufferSourceNode.prototype.start = function (...a) { window.played++; return st.apply(this, a); }; });
+    await p.goto('http://localhost:8123/'); await p.tap('#b-start'); await p.waitForTimeout(1400); assert.equal(await p.evaluate(() => window.played), 0);
+    await p.tap('#b-settings'); await p.tap('#b-sound'); await p.waitForFunction(() => window.engine.id === 2 && window.engine.state === 'running' && window.played > 5); assert.deepEqual(errs, []);
+  },
   async tournament(b) {
     const c = await b.newContext({ viewport: { width: 390, height: 780 } }), p = await c.newPage(), errs = []; p.on('pageerror', e => errs.push(e.message)); await quick(c);
     await p.goto('http://localhost:8123/'); await p.click('label:has(#mode-tour)'); await p.click('label:has(#rivals-3)'); await p.click('#b-start');
