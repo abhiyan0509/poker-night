@@ -13,7 +13,7 @@
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-title" content="Poker Night">
-<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="apple-mobile-web-app-status-bar-style" content="default">
 <link rel="stylesheet" href="style.css">
 </head>
 <body>
@@ -22,7 +22,6 @@
     <h1>Poker Night</h1>
     <p id="hand-no"></p>
     <nav>
-      <button id="b-update" type="button" hidden>Update</button>
       <button id="b-exit" type="button" hidden>Leave replay</button>
       <button id="b-learn" type="button">Learn</button>
       <button id="b-practice" type="button">Practice</button>
@@ -38,6 +37,7 @@
       <div id="board" aria-label="Shared cards"></div>
       <div id="seats"></div>
       <div id="bets"></div>
+      <button id="b-update" type="button" hidden>Update</button>
       <i id="clock" aria-hidden="true" hidden></i>
       <span id="dealer" title="Dealer button">D</span>
     </section>

@@ -275,13 +275,13 @@
     if (i === ME) return [50, 61];
     const [x, y] = spot(i), side = !tall && (x < 15 || x > 85);
     if (tall) return y > 50 ? [x < 50 ? 29 : 71, 60] : x === 50 ? [50, 26] : [x < 50 ? 34 : 65, y + 4];
-    return side ? [x < 50 ? 20.5 : 79.5, y + 1] : x === 50 ? [61.500, 21] : [x + (x < 50 ? 9 : -9), y + 14];
+    return side ? [x < 50 ? ($('#table').clientWidth < 560 ? 26 : 20.5) : ($('#table').clientWidth < 560 ? 74 : 79.5), y + 1] : x === 50 ? [61.500, 21] : [x + (x < 50 ? 9 : -9), y + 14];
   }
   function dealerSpot(i) {
     if (i === ME) { const t = $('#table'); return [50 + parseFloat(t.style.getPropertyValue('--cw')) * 1.75 / t.clientWidth * 100, tall ? 84 : 86]; }
     const [x, y] = spot(i);
     if (tall) return x === 50 ? [67, 12] : [x < 50 ? x + 17 : x - 17, y - (y > 50 ? 0 : 6)];
-    return x === 50 ? [41, 15] : x < 15 || x > 85 ? [x < 50 ? 16 : 84, y - 11] : [x < 50 ? x + 8 : x - 8, y - 1];
+    return x === 50 ? [41, 15] : x < 15 || x > 85 ? $('#table').clientWidth < 560 ? [x < 50 ? 23 : 77, y - 9] : [x < 50 ? 16 : 84, y - 11] : [x < 50 ? x + 8 : x - 8, y - 1];
   }
   const place = (el, [x, y]) => { el.style.left = x + '%'; el.style.top = y + '%'; };
   const put = (el, html) => { if (el._h !== html) { el.innerHTML = html; el._h = html; return true; } return false; };
@@ -490,7 +490,8 @@
   });
 
   // ---------- Windows ----------
-  const show = d => { if (!d.open) d.showModal(); d.querySelector('.body')?.scrollTo(0, 0); };
+  const show = d => { if (!d.open) { d.showModal(); if (matchMedia('(pointer:coarse)').matches) { d.tabIndex = -1; d.focus(); } } // no focus ring on Close after a tap
+    d.querySelector('.body')?.scrollTo(0, 0); };
   document.querySelectorAll('dialog').forEach(d => {
     d.addEventListener('click', e => { if (e.target.closest('.x') || (e.target === d && !['d-start', 'd-note', 'd-lesson'].includes(d.id))) d.close(); });
     d.addEventListener('close', () => { if (!d.open) d.innerHTML = ''; if (paused) return; if (S.g && S.g.phase === 'done') go(); if (d.id === 'd-friends' && net && !S.g && !d.open) return leaveTable(); if (!S.g && !net && !document.querySelector('dialog[open]')) start(); });
