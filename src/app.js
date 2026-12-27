@@ -18,7 +18,7 @@
   const saved = () => replay ? { ...S, g: replay.live.g, mine: replay.live.mine, daily: daily() ? { ...S.daily, g: playing() ? S.g : null, mine: playing() ? S.mine : [] } : S.daily } : S;
   let saveOK = true, paused = false;
   // While a finished hand is replayed, S.g is that replay and the real table waits in replay.live, which is what gets saved.
-  let replay = null;
+  let replay = null, net = null; // net: the connection while at an online table
   function save() { if (paused) return; try { localStorage.setItem(KEY, JSON.stringify(saved())); saveOK = true; } catch { saveOK = false; } }
 
   // ---------- Sound (made on the device, no files) ----------
@@ -89,7 +89,7 @@
   function go() {
     clearTimeout(timer);
     const g = S.g;
-    if (paused || !g) return;
+    if (paused || !g || net) return; // online, the server moves the hand along
     if (g.phase === 'bet' && g.turn === ME) {
       draw(); return;
     }
@@ -117,6 +117,7 @@
   }
   function myMove(action) {
     const g = S.g; if (paused || g.phase !== 'bet' || g.turn !== ME) return;
+    if (net) { if (net.sent) return; net.sent = true; sendNet({ t: 'act', a: action, seen: g.log.length }); return draw(); }
     const did = action.type, best = advice.action.type;
     const v = P.viewFor(g, ME), cost = V.cost(v, advice, action), grade = did === best && cost < g.bb * 3 ? 0 : V.grade(cost, g.bb);
     S.mine.push({ street: g.street, did, best, same: did === best, why: explain(advice, v), what: suggest(advice.action, v), mine: suggest(action, v), cost, grade });
@@ -167,14 +168,14 @@
     draw(); go(); $('#say').textContent = `Replay. ${WHEN[S.g.street]}. First time you chose ${lower(h.moves[k].mine || h.moves[k].did)}`;
   }
   function leave() {
-    if (!replay) return; clearTimeout(timer);
+    if (!replay) return; clearTimeout(timer); if (net) return leaveTable();
     if (daily()) Object.assign(S.daily, saved().daily);
     S.g = replay.live.g; S.mine = replay.live.mine; replay = null; advice = null; fast = false; reveal = false; last = {};
     save(); if (S.g) { last = { no: S.g.handNo, board: S.g.board.length }; draw(); go(); } else { draw(); start(); }
   }
 
   // ---------- Daily challenge ----------
-  const coach = () => daily() ? 'off' : S.opts.coach; // the coach stays quiet during the challenge
+  const coach = () => daily() || net ? 'off' : S.opts.coach; // the coach stays quiet during the challenge
   function startDaily() {
     clearTimeout(timer);
     if (S.daily.day !== today()) Object.assign(S.daily, { day: today(), pts: [], g: null, mine: [] });
@@ -303,18 +304,19 @@
 
   function think() { // prepare the coach's view once, when it becomes the player's turn
     const g = S.g; if (advice || g.phase !== 'bet' || g.turn !== ME) return;
-    const L = P.legal(g); advice = B.coach(P.viewFor(g, ME)); checked = false;
+    const L = P.legal(g); if (net) { advice = { action: {} }; raiseTo = L.canRaise ? L.minTo : 0; return; }
+    advice = B.coach(P.viewFor(g, ME)); checked = false;
     raiseTo = L.canRaise ? (advice.action.type === 'raise' && coach() === 'on' ? advice.action.to : L.minTo) : 0;
   }
   function draw(dealt) {
-    document.body.classList.toggle('replay', !!replay); $('#b-exit').hidden = !replay; $('#b-exit').textContent = daily() ? 'Leave challenge' : 'Leave replay'; $('#b-practice').classList.toggle('dot', S.daily.last !== today());
+    document.body.classList.toggle('replay', !!replay); $('#b-exit').hidden = !replay; $('#b-exit').textContent = net ? 'Leave table' : daily() ? 'Leave challenge' : 'Leave replay'; $('#b-practice').classList.toggle('dot', S.daily.last !== today());
     const g = S.g; if (!g) return;
     think();
     document.documentElement.dataset.felt = S.opts.felt; document.body.classList.toggle('four', S.opts.four);
     const done = g.phase === 'done', r = g.result, open = done ? (reveal ? g.seats.map((_, i) => i) : r.shown) : P.isRunout(g) ? g.seats.map((_, i) => i).filter(i => !g.seats[i].folded) : [];
     const toRise = g.tour ? V.HANDS - (g.handNo - 1) % V.HANDS : 0;
-    $('#hand-no').textContent = daily() ? `Daily challenge, hand ${Math.min(V.DAY_HANDS, S.daily.pts.length + (done ? 0 : 1))} of ${V.DAY_HANDS}` : replay ? 'Replaying a past hand' : g.tour ? `Tournament. ${g.seats.length} of ${g.tour.size} left. Blinds ${g.sb} and ${g.bb}, going up ${toRise === 1 ? 'after this hand' : `in ${toRise} hands`}` : `Hand ${S.stats.hands + (done ? 0 : 1)}. Blinds ${g.sb} and ${g.bb}`;
-    put($('#mark'), daily() ? 'Daily challenge' : replay ? 'Replay' : g.tour ? `Blinds ${fmt(g.sb)} / ${fmt(g.bb)}<small>${g.seats.length} of ${g.tour.size} left</small>` : 'Poker Night');
+    $('#hand-no').textContent = net ? `Table ${net.code}` : daily() ? `Daily challenge, hand ${Math.min(V.DAY_HANDS, S.daily.pts.length + (done ? 0 : 1))} of ${V.DAY_HANDS}` : replay ? 'Replaying a past hand' : g.tour ? `Tournament. ${g.seats.length} of ${g.tour.size} left. Blinds ${g.sb} and ${g.bb}, going up ${toRise === 1 ? 'after this hand' : `in ${toRise} hands`}` : `Hand ${S.stats.hands + (done ? 0 : 1)}. Blinds ${g.sb} and ${g.bb}`;
+    put($('#mark'), net ? 'Friends' : daily() ? 'Daily challenge' : replay ? 'Replay' : g.tour ? `Blinds ${fmt(g.sb)} / ${fmt(g.bb)}<small>${g.seats.length} of ${g.tour.size} left</small>` : 'Poker Night');
     let hits = null;
     if (done && r.showdown) { hits = new Set(); r.pots.flatMap(p => p.winners).forEach(i => fiveBest(g.seats[i].cards, g.board).forEach(c => hits.add(c))); }
     const mark = c => hits ? (hits.has(c) ? 'hit' : 'dim') : '';
@@ -385,7 +387,7 @@
       }
     } else if (!mine) {
       h = head(me.folded ? 'You folded this hand' : name) + `<p class="sub">${me.folded ? 'Watch how the others play it.' : g.board.length ? 'Your best hand so far.' : 'Your two cards.'}</p>`;
-    } else if (mode === 'off') h = head(name) + first + `<p class="muted">${daily() ? 'The coach is quiet during the challenge. It speaks after the hand.' : 'The coach is off. Turn it on in Settings.'}</p>`;
+    } else if (mode === 'off') h = head(name) + first + `<p class="${net ? 'sub' : 'muted'}">${net ? 'No coach at a friends table.' : daily() ? 'The coach is quiet during the challenge. It speaks after the hand.' : 'The coach is off. Turn it on in Settings.'}</p>`;
     else if (mode === 'ask' && !checked) h = head(name, '<button class="btn slim" type="button" data-a="ask">Ask the coach</button>') + first;
     else {
       const v = P.viewFor(g, ME), d = advice, chance = d.eq, outs = B.outs(v), left = 52 - 2 - g.board.length;
@@ -412,6 +414,14 @@
   }
   function drawActions() {
     const g = S.g, el = $('#actions'), done = g.phase === 'done', me = g.seats[ME];
+    if (net && (net.down || net.sent || (net.away && (done || g.turn !== ME)))) {
+      put(el, `<p class="msg">${net.down ? 'Connection lost. Trying again' : net.sent ? 'Sending' : 'You are sitting out'}</p>${net.away && !net.down && !net.sent ? '<div class="row"><button class="btn cream" type="button" data-a="in">I\'m back</button></div>' : ''}`);
+      return;
+    }
+    if (net && done) {
+      put(el, `<p class="msg">${resultText(g)}</p><p class="cmp"><small>The next hand starts in a moment.</small></p><div class="row"><button class="btn slim" type="button" data-a="scores">Scores and invite</button></div>`);
+      return;
+    }
     if (done && daily()) {
       const p = S.daily.pts, all = p.length >= V.DAY_HANDS;
       put(el, `<p class="msg">${resultText(g)}</p><p class="cmp"><b>${p[p.length - 1]} of 20 points</b> for your choices${all ? `, ${sum(p)} of 100 in all` : ''}.</p><div class="row">${reveal ? '' : '<button class="btn slim" type="button" data-a="reveal">Show all cards</button>'}<button class="btn cream" type="button" data-a="next">${all ? 'See your day' : 'Next hand'}</button></div>`);
@@ -429,7 +439,7 @@
     }
     if (g.phase !== 'bet' || g.turn !== ME) {
       const e = g.log[g.log.length - 1], t = g.phase === 'bet' ? `${who(g.turn)} is deciding` : e.t === 'street' ? line(e) : P.isRunout(g) ? 'All in. Dealing the rest of the cards' : 'Dealing';
-      put(el, `<p class="msg">${t}</p>${me.folded ? '<div class="row"><button class="btn slim" type="button" data-a="skip">Skip to the end</button></div>' : ''}`);
+      put(el, `<p class="msg">${t}</p>${me.folded && !net ? '<div class="row"><button class="btn slim" type="button" data-a="skip">Skip to the end</button></div>' : ''}`);
       return;
     }
     const L = P.legal(g), show = coach() === 'on' || (coach() === 'ask' && checked), sug = t => show && advice.action.type === t ? ' sug' : '';
@@ -462,12 +472,14 @@
     if (a === 'raise' && mine && P.legal(g).canRaise) myMove({ type: 'raise', to: raiseTo });
     if (a === 'next' && g.phase === 'done') next();
     if (a === 'skip' && !fast && g.seats[ME].folded && g.phase !== 'done') { fast = true; go(); }
-    if (a === 'reveal' && g.phase === 'done') { clearTimeout(timer); reveal = true; draw(); }
+    if (a === 'reveal' && g.phase === 'done' && !net) { clearTimeout(timer); reveal = true; draw(); }
     if (a === 'top' && g.phase === 'done' && !g.tour && !replay) { g.seats[ME].stack = Math.max(g.seats[ME].stack, g.buyIn); save(); draw(); }
     if (a === 'ask' && mine) { checked = true; draw(); }
     if (a === 'review' && g.phase === 'done') results('past', 0);
     if (a === 'retry' && replay) startReplay(replay.h, replay.k);
     if (a === 'again' && !replay && g.phase === 'done' && S.past[0]?.rec) startReplay(S.past[0], S.mine.reduce((b, m, i) => m.grade && (b < 0 || m.cost > S.mine[b].cost) ? i : b, -1));
+    if (a === 'in' && net) sendNet({ t: 'in' });
+    if (a === 'scores' && net) lobby();
     if (a === 'more') { more = !more; draw(); }
   }
   addEventListener('keydown', e => {
@@ -481,7 +493,7 @@
   const show = d => { if (!d.open) d.showModal(); d.querySelector('.body')?.scrollTo(0, 0); };
   document.querySelectorAll('dialog').forEach(d => {
     d.addEventListener('click', e => { if (e.target.closest('.x') || (e.target === d && !['d-start', 'd-note', 'd-lesson'].includes(d.id))) d.close(); });
-    d.addEventListener('close', () => { if (!d.open) d.innerHTML = ''; if (paused) return; if (S.g && S.g.phase === 'done') go(); if (!S.g && !document.querySelector('dialog[open]')) start(); });
+    d.addEventListener('close', () => { if (!d.open) d.innerHTML = ''; if (paused) return; if (S.g && S.g.phase === 'done') go(); if (d.id === 'd-friends' && net && !S.g && !d.open) return leaveTable(); if (!S.g && !net && !document.querySelector('dialog[open]')) start(); });
   });
   $('#d-start').addEventListener('cancel', e => { if (!S.g) e.preventDefault(); });
   $('#d-note').addEventListener('cancel', e => { if (paused) e.preventDefault(); });
@@ -504,6 +516,7 @@
     return `<table class="read"><tbody><tr><td>Hands watched</td><td>${fmt(r.hands)}</td></tr><tr><td>Plays the hand</td><td>${share(r.played, r.hands)}</td></tr><tr><td>Raises before the flop</td><td>${share(r.raised, r.hands)}</td></tr><tr><td>Bets or raises, rather than calls, after the flop</td><td>${share(r.push, r.push + r.call)}</td></tr><tr><td>Folds when facing a bet after the flop</td><td>${share(r.gave, r.faced)}</td></tr><tr><td>Bet the river, showed, and had the best hand</td><td>${r.river ? `${r.riverWon} of ${r.river}` : 'No data'}</td></tr></tbody></table>`;
   }
   function about(i) {
+    if (net) return lobby();
     const s = S.g.seats[i], p = B.PEOPLE.find(x => x.name === s.name), r = S.reads[`${s.name}|${S.opts.level}`] || V.newRead();
     note(s.name, p.about, [['Close', null]]);
     $('#d-note p').insertAdjacentHTML('afterend', `<div><b>What you have seen</b>${r.hands ? readTable(r) : ''}<p style="margin-top:10px">${V.advise(r)}</p></div>`);
@@ -522,8 +535,8 @@
   }
   function start() {
     const d = $('#d-start'), c = r => A.card(48 + r);
-    d.innerHTML = `<div class="start"><div class="poster"><div class="fan">${A.card(11 * 4 + 3)}${A.card(10 * 4 + 2)}${A.card(9 * 4)}${A.card(12 * 4 + 1)}</div></div><div class="body"><h2 id="t-start">Poker Night</h2><p>Texas Hold'em against computer players, with a coach beside you. The chips are free.</p>${seg(...MODE, S.opts.mode)}${seg(...RIVALS, S.opts.rivals)}${seg(...LEVEL, S.opts.level)}${seg(...COACH, S.opts.coach)}<div class="row"><button class="btn red" type="button" id="b-start">Deal me in</button><button class="btn slim" type="button" id="b-how">Lessons</button><button class="btn slim" type="button" id="b-day">Daily</button></div></div></div>`;
-    d.onchange = change; $('#b-start').onclick = () => { d.close(); navigator.storage?.persist?.().catch(() => {}); newTable(); }; $('#b-how').onclick = () => learn(); $('#b-day').onclick = () => drill('daily');
+    d.innerHTML = `<div class="start"><div class="poster"><div class="fan">${A.card(11 * 4 + 3)}${A.card(10 * 4 + 2)}${A.card(9 * 4)}${A.card(12 * 4 + 1)}</div></div><div class="body"><h2 id="t-start">Poker Night</h2><p>Texas Hold'em against computer players, with a coach beside you. The chips are free.</p>${seg(...MODE, S.opts.mode)}${seg(...RIVALS, S.opts.rivals)}${seg(...LEVEL, S.opts.level)}${seg(...COACH, S.opts.coach)}<div class="row"><button class="btn red" type="button" id="b-start">Deal me in</button><button class="btn slim" type="button" id="b-how">Lessons</button><button class="btn slim" type="button" id="b-day">Daily</button>${canNet ? '<button class="btn slim" type="button" id="b-pals">Friends</button>' : ''}</div></div></div>`;
+    d.onchange = change; $('#b-start').onclick = () => { d.close(); navigator.storage?.persist?.().catch(() => {}); newTable(); }; $('#b-how').onclick = () => learn(); $('#b-day').onclick = () => drill('daily'); if (canNet) $('#b-pals').onclick = () => friends();
     if (S.stats.hands || S.tour.played) { const l = document.createElement('p'); l.className = 'muted'; l.style.cssText = 'margin:14px 0 0'; l.textContent = 'A tournament starts everyone with 1,500 chips. Blinds go up every 8 hands, and the last player left wins.'; d.querySelector('.body').append(l); }
     show(d); $('#b-start').focus();
   }
@@ -783,6 +796,78 @@
     b.disabled = false; b.textContent = 'Deal another 200,000';
     out.innerHTML = `<table><thead><tr><th>Best hand of seven cards</th><th>Dealt</th><th>Real odds</th></tr></thead><tbody>${real.map((r, i) => `<tr><td>${P.CATS[i]}</td><td>${(got[i] / N * 100).toFixed(2)}%</td><td>${r.toFixed(2)}%</td></tr>`).reverse().join('')}</tbody></table><table><thead><tr><th>Four players, nobody folds</th><th>Won</th><th>Fair share</th></tr></thead><tbody>${seat.map((x, i) => `<tr><td>Seat ${i + 1}</td><td>${(x / N * 100).toFixed(1)}%</td><td>25.0%</td></tr>`).join('')}</tbody></table>`;
   }
+  // ---------- Online tables with friends ----------
+  // The server deals and sends each player only what they may see, with their own seat first, so the usual table can draw it.
+  const NET = String(window.POKER_SERVER || '').replace(/\/$/, ''), canNet = NET && /^https?:$/.test(location.protocol), NKEY = 'poker-night-friends';
+  let friend = {}; try { friend = JSON.parse(localStorage.getItem(NKEY)) || {}; } catch { /* no saved name */ }
+  if (!/^[\w-]{16,64}$/.test(friend.id || '')) friend.id = [...crypto.getRandomValues(new Uint8Array(16))].map(x => x.toString(16).padStart(2, '0')).join(''); // a random number that only lets this device back into its seat
+  const keepFriend = () => { try { localStorage.setItem(NKEY, JSON.stringify(friend)); } catch { /* not saved */ } };
+  const safe = x => String(x).replace(/[^\p{L}\p{N} _.-]/gu, '').slice(0, 14) || 'Player';
+  const invite = () => `${location.origin}${location.pathname}#t=${net.code}`;
+  function friends(msg = '', code = '') {
+    const d = $('#d-friends'), old = friend.code && Date.now() - (friend.at || 0) < 6 * 3600e3 ? friend.code : '';
+    d.innerHTML = top('Play with friends') + `<div class="body"><p>Two to six people, each on their own phone or computer. It needs internet. There is nothing to sign up for, and the chips are free.</p><label class="field">Your name<input id="f-name" maxlength="12" autocomplete="nickname" value="${esc(friend.name || '')}"></label><label class="field">Table code<input id="f-code" maxlength="5" autocomplete="off" autocapitalize="characters" spellcheck="false" placeholder="From your friend" value="${esc(code || old)}"></label><div class="row"><button class="btn${code || old ? ' red' : ''}" type="button" id="f-join">Join</button><button class="btn${code || old ? '' : ' red'}" type="button" id="f-new">Create a table</button></div><p id="f-msg" class="tip" role="status">${msg}</p><p class="muted">The cards are shuffled and kept by an online dealer. No phone at the table ever receives another player's hidden cards.</p></div>`;
+    const say = t => { const m = $('#f-msg'); if (m) m.textContent = t; }, name = () => { friend.name = safe($('#f-name').value.trim()); keepFriend(); if ($('#f-name').value.trim()) return true; say('Type your name first.'); $('#f-name').focus(); return false; };
+    $('#f-join').onclick = () => { const c = $('#f-code').value.trim().toUpperCase(); if (!name()) return; if (!/^[A-Z2-9]{5}$/.test(c)) return say('A table code has five letters or numbers.'); say('Joining'); joinTable(c); };
+    $('#f-new').onclick = async () => { if (!name()) return; say('Creating a table'); try { const a = await fetch(`${NET}/new`, { method: 'POST' }); if (!a.ok) throw 0; joinTable((await a.json()).code); } catch { say(navigator.onLine === false ? 'You are offline. Friends tables need internet.' : 'The online dealer did not answer. Try again in a minute.'); } };
+    show(d);
+  }
+  function joinTable(code) {
+    if (net) return;
+    clearTimeout(timer); net = { code, tries: 0, down: false, players: [] }; replay = { net: true, live: { g: S.g, mine: S.mine } }; S.g = null; S.mine = [];
+    connect();
+  }
+  function connect() {
+    const me = net, ws = me.ws = new WebSocket(`${NET.replace(/^http/, 'ws')}/t/${me.code}`); let beat = 0, heard = Date.now();
+    ws.onopen = () => { ws.send(JSON.stringify({ t: 'join', id: friend.id, name: friend.name })); beat = setInterval(() => { if (Date.now() - heard > 26000) return ws.close(); if (ws.readyState === 1) ws.send('ping'); }, 10000); };
+    ws.onmessage = e => { heard = Date.now(); if (net !== me || me.ws !== ws || e.data === 'pong') return; const m = JSON.parse(e.data); if (m.t === 'state') { me.tries = 0; me.down = false; arrive(m); } else if (m.t === 'none') endTable('There is no table with that code. It may have closed.'); else if (m.t === 'full') endTable('That table is full.'); };
+    ws.onclose = e => {
+      clearInterval(beat); if (net !== me || me.ws !== ws) return;
+      if (e.code === 4001) return endTable('This table was opened on another screen.');
+      if (!me.joined && me.tries >= 2) return endTable('The online dealer did not answer. Try again in a minute.');
+      me.down = true; me.sent = false; if (S.g) draw(); me.retry = setTimeout(() => { if (net === me) connect(); }, Math.min(8000, 600 * 2 ** me.tries++));
+    };
+  }
+  document.addEventListener('visibilitychange', () => { if (!document.hidden && net && net.down) { clearTimeout(net.retry); net.tries = Math.min(net.tries, 1); connect(); } });
+  const sendNet = m => { if (net && net.ws.readyState === 1) net.ws.send(JSON.stringify(m)); };
+  function arrive(m) {
+    const was = S.g, g = m.g, d = $('#d-friends'); Object.assign(net, { players: m.players.map(p => ({ ...p, name: safe(p.name) })), host: m.host, on: m.on, away: m.away, sent: false, joined: true });
+    friend.code = net.code; friend.at = Date.now(); keepFriend();
+    if (!g) { S.g = null; advice = null; drawClock(0, 1); return lobby(); }
+    g.seats.forEach(s => { s.name = safe(s.name); });
+    const fresh = !was || was.handNo !== g.handNo, news = fresh ? [] : g.log.slice(was.log.length), mine = g.phase === 'bet' && g.turn === ME;
+    if (fresh || !mine || g.log.length !== was.log.length) advice = null;
+    if (!fresh && g.board.length > was.board.length) gather();
+    S.g = g; if (!was) { last = {}; document.querySelectorAll('dialog[open]').forEach(x => x.close()); } else if (d.open) lobby();
+    if (fresh) sound('deal'); else if (g.phase === 'done' && was.phase !== 'done') sound(g.result.won[ME] ? 'win' : 'chip'); else if (g.board.length > was.board.length) sound('card', g.board.length - was.board.length); else if (news.length) { const e = news.filter(x => x.t !== 'back').pop(); if (e) sound(e.t === 'fold' ? 'fold' : e.t === 'check' ? 'check' : 'chip'); }
+    if (news.length) $('#say').textContent = news.map(line).filter(Boolean).join('. ');
+    draw(fresh); drawClock(g.phase === 'bet' ? m.left : 0, m.total);
+  }
+  let clock = null;
+  function drawClock(left, total) { // a thin line that runs out with the time to act
+    const el = $('#clock'); if (clock) clock.cancel(); el.hidden = !left; if (left) clock = el.animate([{ transform: `scaleX(${Math.min(1, left / total)})` }, { transform: 'scaleX(0)' }], { duration: left, fill: 'forwards' });
+  }
+  function lobby() {
+    const d = $('#d-friends'), n = net.players.filter(p => p.here && !p.away).length;
+    d.innerHTML = top(S.g ? 'Your table' : 'Waiting for players') + `<div class="body"><p class="muted">Table code</p><p class="code">${net.code}</p><div class="row"><button class="btn${n < 2 ? ' red' : ''}" type="button" id="f-share">Invite friends</button>${!S.g && net.host && !net.on ? `<button class="btn${n < 2 ? '' : ' red'}" type="button" id="f-start"${n < 2 ? ' disabled' : ''}>Start</button>` : ''}${net.away ? '<button class="btn cream" type="button" id="f-in">I\'m back</button>' : ''}</div><p id="f-msg" role="status" class="muted" style="margin-top:10px">${net.away ? 'You are sitting out because time ran out twice.' : S.g ? 'Friends who join now play from the next hand.' : net.on ? 'A hand is being played. You join the next one.' : net.host ? n < 2 ? 'You need at least one more player.' : 'Start when everyone is here.' : 'The host starts the game.'}</p><h3>Players</h3><ul class="people">${net.players.map(p => `<li><span class="mug">${A.person(p.name)}</span><span><b>${esc(p.name)}${p.me ? ' (you)' : ''}</b><small>${[p.host ? 'Host' : '', !p.here ? 'Not connected' : p.away ? 'Sitting out' : ''].filter(Boolean).join('. ')}</small></span><em class="${p.net > 0 ? 'up-n' : p.net < 0 ? 'down-n' : ''}">${p.net ? sign(p.net) : ''}</em></li>`).join('')}</ul><p class="muted">Everyone starts with 2,000 chips. If you run out, you get 2,000 more, and your score remembers it.</p></div>`;
+    $('#f-share').onclick = async () => { const url = invite(), text = `Join my Poker Night table. Code ${net.code}`; try { if (navigator.share) await navigator.share({ text, url }); else { await navigator.clipboard.writeText(url); $('#f-msg').textContent = 'Link copied. Send it to your friends.'; } } catch { /* closed without sharing */ } };
+    if ($('#f-in')) $('#f-in').onclick = () => sendNet({ t: 'in' });
+    if ($('#f-start')) $('#f-start').onclick = () => sendNet({ t: 'start' });
+    if (!d.open) show(d);
+  }
+  function endTable(msg) { // back to the player's own game
+    const me = net; if (!me) return; net = null; clearTimeout(me.retry); try { me.ws.close(); } catch { /* already closed */ } drawClock(0, 1);
+    if (msg) { friend.code = ''; keepFriend(); }
+    const g = replay.live.g; if ($('#d-friends').open) { S.g = g; $('#d-friends').close(); }
+    leave(); if (msg) { document.querySelectorAll('dialog[open]').forEach(d => d.close()); setTimeout(() => friends(msg), 50); }
+  }
+  function leaveTable() {
+    const out = () => { sendNet({ t: 'leave' }); friend.code = ''; keepFriend(); endTable(); };
+    if (S.g && S.g.phase !== 'done' && !S.g.seats[ME].folded) return note('Leave the table?', 'You fold this hand and the others play on.', [['Stay', null], ['Leave', out]]);
+    out();
+  }
+  if (canNet) { $('#b-friends').hidden = false; $('#b-friends').onclick = () => friends(); }
+
   $('#b-exit').onclick = leave; $('#b-learn').onclick = () => learn(); $('#b-stats').onclick = () => results(); $('#b-settings').onclick = settings; $('#b-practice').onclick = () => drill();
 
   // ---------- Start ----------
@@ -794,6 +879,8 @@
   });
   load(); size();
   if (S.g) { draw(); go(); } else start();
+  const link = /^#t=([A-Za-z2-9]{5})$/.exec(location.hash); // an invitation link
+  if (link) { history.replaceState(null, '', location.pathname + location.search); if (canNet) friends('', link[1].toUpperCase()); }
   if ('serviceWorker' in navigator && /^https?:$/.test(location.protocol)) {
     const had = navigator.serviceWorker.controller;
     navigator.serviceWorker.register('sw.js').catch(() => {});

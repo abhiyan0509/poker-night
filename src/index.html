@@ -27,6 +27,7 @@
       <button id="b-learn" type="button">Learn</button>
       <button id="b-practice" type="button">Practice</button>
       <button id="b-stats" type="button">Results</button>
+      <button id="b-friends" type="button" hidden>Friends</button>
       <button id="b-settings" type="button">Settings</button>
     </nav>
   </header>
@@ -37,6 +38,7 @@
       <div id="board" aria-label="Shared cards"></div>
       <div id="seats"></div>
       <div id="bets"></div>
+      <i id="clock" aria-hidden="true"></i>
       <span id="dealer" title="Dealer button">D</span>
     </section>
     <aside id="coach" aria-label="Coach"></aside>
@@ -48,10 +50,12 @@
 <dialog id="d-learn" aria-label="Learn"></dialog>
 <dialog id="d-drill" aria-label="Practice"></dialog>
 <dialog id="d-lesson" aria-label="Lesson"></dialog>
+<dialog id="d-friends" aria-label="Play with friends"></dialog>
 <dialog id="d-stats" aria-label="Results"></dialog>
 <dialog id="d-settings" aria-label="Settings"></dialog>
 <dialog id="d-note" aria-label="Message"></dialog>
 <noscript>Poker Night needs JavaScript to run.</noscript>
+<script src="config.js"></script>
 <script src="hands.js"></script>
 <script src="engine.js"></script>
 <script src="brain.js"></script>

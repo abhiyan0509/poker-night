@@ -227,3 +227,10 @@ fieldset{border:0;margin:0 0 16px;padding:0}legend{font-weight:700;padding:0;mar
 #d-drill .figs{margin-top:24px}
 .skill{padding-bottom:20px;margin-bottom:20px;border-bottom:1px solid var(--line)}.skill .btn{margin-top:12px}.skill .muted{margin-top:8px}
 .big-n{display:flex;align-items:baseline;gap:14px}.big-n b{font:400 52px/1.1 Marcellus,Georgia,serif;color:#e6d5b3}.big-n span{font-size:18px}.plot.low{height:90px;margin-top:8px}
+/* friends */
+#clock{position:absolute;left:0;right:0;bottom:0;height:3px;background:linear-gradient(90deg,#a98f62,#e6d5b3);transform-origin:left}
+.field{display:block;font-weight:600;margin:14px 0}.field input{display:block;width:100%;min-height:50px;margin-top:6px;padding:0 14px;font-size:18px;font-weight:500;border-radius:12px;border:1px solid #ffffff33;background:#ffffff0a;color:var(--ink);user-select:text;-webkit-user-select:text}.field input::placeholder{color:#8f978f}#f-code{text-transform:uppercase}#f-code::placeholder{text-transform:none}
+#f-msg:empty{display:none}#f-msg{margin:12px 0}
+.code{font:400 46px/1.1 Marcellus,Georgia,serif;letter-spacing:.14em;color:#e6d5b3;margin:2px 0 14px!important;user-select:text;-webkit-user-select:text}
+.people{list-style:none;margin:0 0 14px;padding:0}.people li{display:flex;align-items:center;gap:12px;padding:10px 0;border-top:1px solid var(--line)}.people li:first-child{border:0}.people li>span:not(.mug){flex:1}.people small{display:block;color:var(--soft);font-size:14px}.people em{font-style:normal;font-weight:600}
+@media (max-width:560px){nav button{padding-inline:6px}.start .row{flex-wrap:wrap}.start .row #b-start{flex:1 0 100%}.start .row .slim{flex:1}}
