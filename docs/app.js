@@ -25,26 +25,35 @@
   // ---------- Sound (made on the device, no files) ----------
   // Phones only let sound start from a finished tap (touchend or click), and can stop it again
   // after a call or a switch to another app, so every tap checks that it is still running.
-  let ac = null, out = null, asked = 0, queued = null;
-  function wake() {
+  // An open microphone moves a phone or computer into call mode, where ordinary page sound can go quiet or silent while voices
+  // stay clear. So during a call a new engine is made, a little louder, and it plays the way the voices do: as a live stream.
+  let ac = null, out = null, asked = 0, queued = null, stream = null, clock0 = -1;
+  function stopEngine() { if (ac) { ac.onstatechange = null; ac.close().catch(() => {}); } if (stream) { stream.pause(); stream.srcObject = null; } ac = stream = null; clock0 = -1; }
+  function wake(renew) {
     if (!S.opts.sound) return;
     try {
       // iPhones sometimes leave a sound engine stuck: if it ignored an earlier tap, start a new one.
-      if (ac && (ac.state === 'closed' || (ac.state !== 'running' && asked && Date.now() - asked > 1200))) { ac.onstatechange = null; ac.close().catch(() => {}); ac = null; }
+      // One that says it runs while its clock stands still is stuck too.
+      if (ac && (renew === true || ac.state === 'closed' || (ac.state !== 'running' && asked && Date.now() - asked > 1200) || (ac.state === 'running' && ac.currentTime === clock0))) stopEngine();
       if (!ac) {
         ac = new (window.AudioContext || window.webkitAudioContext)(); asked = 0;
         const limit = ac.createDynamicsCompressor(); limit.threshold.value = -14; limit.ratio.value = 6; limit.attack.value = 0.004; limit.release.value = 0.2;
-        out = ac.createGain(); out.gain.value = 1.5; out.connect(limit).connect(ac.destination);
+        out = ac.createGain(); out.gain.value = 1.5; out.connect(limit);
+        if (voice && voice.track && ac.createMediaStreamDestination) {
+          const mine = ac, to = ac.createMediaStreamDestination(), el = stream = document.createElement('audio'); out.gain.value = 2.6; limit.connect(to); el.setAttribute('playsinline', ''); el.srcObject = to.stream;
+          el.play().catch(() => { if (ac === mine && stream === el) { stream = null; limit.disconnect(); limit.connect(mine.destination); } });
+        } else limit.connect(ac.destination);
         ac.onstatechange = flush; loadClips();
       }
-      if (ac.state !== 'running') { asked ||= Date.now(); ac.resume().then(flush, () => {}); } else asked = 0;
+      if (ac.state !== 'running') { asked ||= Date.now(); ac.resume().then(flush, () => {}); } else { asked = 0; const mine = ac, t = ac.currentTime; setTimeout(() => { if (ac === mine && ac.state === 'running') clock0 = ac.currentTime === t ? t : -1; }, 400); }
+      if (stream && stream.paused) stream.play().catch(() => {});
     } catch { /* no sound here */ }
   }
   function flush() { // play what was asked for while the engine was starting
     if (!ac || ac.state !== 'running' || !clips.tap) return;
     asked = 0; const q = queued; queued = null; if (q && Date.now() - q.at < 1500) sound(q.k, q.n);
   }
-  for (const t of ['touchend', 'click', 'keydown']) addEventListener(t, wake, { capture: true, passive: true });
+  for (const t of ['touchend', 'click', 'keydown']) addEventListener(t, () => wake(), { capture: true, passive: true });
   // Recorded cards and clay chips (sounds.js), kept soft: every play varies a little so it never sounds mechanical.
   const clips = {};
   function loadClips() {
@@ -900,7 +909,7 @@
         if (me.track) { me.track.onended = null; me.track.stop(); }
         me.track = track; track.enabled = me.mic; track.onended = () => { if (voice === me && !document.hidden) openMic(me).then(drawVoice); };
         for (const q of me.peers.values()) if (q.sender) q.sender.replaceTrack(track).catch(() => {});
-        return true;
+        wake(true); return true;
       } catch (e) { me.why = e && e.name; return false; } finally { me.opening = null; }
     })();
   }
@@ -920,7 +929,7 @@
   function stopVoice() {
     const me = voice; if (!me) return; voice = null; sendNet({ t: 'voice', on: false }); clearInterval(me.watch); clearInterval(me.renew);
     [...me.peers.values()].forEach(q => hang(q, me)); if (me.track) { me.track.onended = null; me.track.stop(); } if (me.lock) me.lock.release().catch(() => {});
-    try { if (navigator.audioSession) navigator.audioSession.type = 'auto'; } catch { /* nothing to reset */ } drawVoice();
+    try { if (navigator.audioSession) navigator.audioSession.type = 'auto'; } catch { /* nothing to reset */ } if (me.track) wake(true); drawVoice();
   }
   async function awake() { const me = voice; try { const l = await navigator.wakeLock.request('screen'); if (voice === me && me) me.lock = l; else l.release(); } catch { /* the screen may go dark */ } } // a dark screen would end the call
   async function toggleMic() {
@@ -986,9 +995,11 @@
     if (!canTalk) return ''; const l = inCall(), far = voice ? l.filter(x => { const q = voice.peers.get(x.v); return q && q.pc.connectionState !== 'connected'; }) : [];
     return `<h3>Voice</h3><p id="v-state" role="status">${!voice ? l.length ? `In the call: ${esc(l.map(x => x.name).join(', '))}.` : 'Talk with everyone at the table while you play.' : !voice.ready ? 'Waiting for your microphone.' : far.length ? `Connecting to ${esc(far.map(x => x.name).join(', '))}.` : l.length < 2 ? 'You are in the call. Friends can join it from here.' : 'You are in the call.'}</p><div class="row">${voice ? `<button class="btn cream" type="button" id="v-mic">${voice.tap ? 'Tap to hear' : voice.mic ? 'Turn mic off' : 'Turn mic on'}</button><button class="btn" type="button" id="v-out">Leave voice</button>` : '<button class="btn cream" type="button" id="v-in">Join voice</button>'}</div>${voice && voice.ice ? `<p class="muted">${voice.relay ? 'The relay is ready for phones that cannot connect directly.' : 'The relay is not set up yet, so some phones may not connect.'} Voices are encrypted and never recorded.</p>` : ''}`;
   }
+  let plug = 0; // headphones in or out during a call
+  if (canTalk && navigator.mediaDevices.addEventListener) navigator.mediaDevices.addEventListener('devicechange', () => { clearTimeout(plug); plug = setTimeout(() => { if (voice && voice.track) wake(true); }, 600); });
   $('#b-voice').onclick = () => voice ? toggleMic() : joinVoice();
   document.addEventListener('visibilitychange', () => { // phones stop the microphone when the game is not on screen
-    const me = voice; if (!me || document.hidden) return; awake(); hearAll();
+    const me = voice; if (!me || document.hidden) return; awake(); hearAll(); wake();
     setTimeout(() => { if (voice === me && me.track && (me.track.muted || me.track.readyState === 'ended')) openMic(me).then(drawVoice); }, 700);
   });
 

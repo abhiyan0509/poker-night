@@ -118,6 +118,25 @@ for (const end = Date.now() + 40000; last(d).seats.length !== 2;) { assert(Date.
     for (const end = Date.now() + 50000; !(await p.$('[data-a=scores]')); await p.waitForTimeout(150)) { assert(Date.now() < end, 'stuck ' + await p.innerText('#actions')); await p.evaluate(() => document.querySelector('[data-a=call]')?.click()); }
     await p.click('[data-a=scores]'); await p.waitForSelector('#f-bots'); await p.click('#d-friends .x'); await p.click('#b-exit'); await p.evaluate(() => [...document.querySelectorAll('#d-note[open] .btn')].find(x => x.textContent === 'Leave')?.click()); await p.waitForSelector('#d-start[open]'); assert(await p.isHidden('#b-react')); assert.deepEqual(errs, []);
   },
+  // Game sounds while the microphone is on: they play as a live stream, loud enough, and go back to normal after the call.
+  async mic() {
+    const DEALER = process.env.DEALER || 'http://localhost:8787'; if (!process.env.DEALER && !(await fetch(DEALER).catch(() => null))) return console.log('   mic skipped, no server running');
+    const b = await chromium.launch({ args: ['--use-fake-device-for-media-stream', '--use-fake-ui-for-media-stream'], ...(process.env.SITE && process.env.HTTPS_PROXY ? { proxy: { server: process.env.HTTPS_PROXY } } : {}) }), errs = [];
+    try { for (const phone of [true, false]) {
+      const p = await (await b.newContext(phone ? { viewport: { width: 390, height: 780 }, hasTouch: true, isMobile: true } : { viewport: { width: 1280, height: 800 } })).newPage(); p.on('pageerror', e => errs.push(e.message));
+      await p.addInitScript(x => { // a meter on both ways out
+        window.POKER_SERVER = x; window.peak = { page: 0, stream: 0 }; window.engines = []; const A = AudioContext, link = AudioNode.prototype.connect;
+        const meter = (ac, node, k) => { const m = ac.createAnalyser(), d = new Float32Array(m.fftSize = 2048); link.call(node, m); setInterval(() => { if (ac.state !== 'running') return; m.getFloatTimeDomainData(d); for (const v of d) window.peak[k] = Math.max(window.peak[k], Math.abs(v)); }, 20); };
+        window.AudioContext = class extends A { constructor() { super(); window.engines.push(this); } };
+        AudioNode.prototype.connect = function (to, ...a) { if (to instanceof AudioDestinationNode) meter(this.context, this, 'page'); if (to instanceof MediaStreamAudioDestinationNode) meter(this.context, this, 'stream'); return link.call(this, to, ...a); };
+      }, DEALER); await p.goto(process.env.SITE || 'http://localhost:8123/');
+      const loud = async (k, not) => { await p.evaluate(() => { window.peak.page = window.peak.stream = 0; }); for (const end = Date.now() + 25000; ; await p.waitForTimeout(100)) { const x = await p.evaluate(() => window.peak); if (x[k] > 0.05) { assert(x[not] < 0.001, 'both at once'); return x[k]; } assert(Date.now() < end, 'no game sound in ' + k); await p.evaluate(() => document.querySelector('[data-a=call]')?.click()); } };
+      await p.click('#b-pals'); await p.fill('#f-name', 'Asha'); await p.click('#f-new'); await p.click('label:has(#bots-3)'); await p.click('#f-start:not([disabled])'); await p.waitForSelector('#b-voice:visible'); const before = await loud('page', 'stream');
+      await p.click('#b-voice'); await p.waitForFunction(() => /Mic on/.test(document.querySelector('#b-voice').textContent)); const during = await loud('stream', 'page'); console.log(`   ${phone ? 'phone' : 'computer'} sound level ${before.toFixed(2)}, in a call ${during.toFixed(2)}`);
+      await p.evaluate(() => window.engines.at(-1).suspend()); await p.click('#b-voice'); await loud('stream', 'page'); await p.evaluate(() => navigator.mediaDevices.dispatchEvent(new Event('devicechange'))); await p.waitForTimeout(900); await loud('stream', 'page');
+      await p.click('#b-exit'); await p.evaluate(() => [...document.querySelectorAll('#d-note[open] .btn')].find(x => x.textContent === 'Leave')?.click()); await p.click('#b-start'); await loud('page', 'stream'); assert.equal(await p.evaluate(() => window.engines.filter(x => x.state !== 'closed').length), 1);
+    } assert.deepEqual(errs, []); } finally { await b.close(); }
+  },
   // Voice between three players. RELAY=1 forces every voice through the relay (see server/README.md for a local one).
   async voice() {
     const SITE = process.env.SITE || 'http://localhost:8123/', DEALER = process.env.DEALER || 'http://localhost:8787'; if (!process.env.DEALER && !(await fetch(DEALER).catch(() => null))) return console.log('   voice skipped, no server running');
@@ -201,7 +220,7 @@ for (const end = Date.now() + 40000; last(d).seats.length !== 2;) { assert(Date.
   async tabsAndBadSave(b) {
     const c = await b.newContext(), p = await c.newPage(); await p.goto('http://localhost:8123/'); await p.click('#b-start'); await p.waitForSelector('[data-a=call]', { timeout: 20000 });
     const q = await c.newPage(); await q.goto('http://localhost:8123/'); await q.waitForSelector('[data-a=call]'); await q.click('[data-a=call]'); await p.waitForSelector('#d-note[open]'); assert.match(await p.innerText('#d-note'), /another tab/);
-    await p.close(); await q.evaluate(() => { localStorage['poker-night-v1'] = '{"v":1,"g":{"seats":3},"stats":{"hands":7}}'; }); const r = await c.newPage(); await q.close(); await r.goto('http://localhost:8123/'); await r.waitForSelector('#d-start[open]');
+    await p.close(); const r = await c.newPage(); await q.close(); await r.goto('http://localhost:8123/manifest.webmanifest'); await r.evaluate(() => { localStorage['poker-night-v1'] = '{"v":1,"g":{"seats":3},"stats":{"hands":7}}'; }); await r.goto('http://localhost:8123/'); await r.waitForSelector('#d-start[open]');
   },
   async broke(b) {
     const c = await b.newContext(), p = await c.newPage(); await p.goto('http://localhost:8123/'); await p.click('#b-start'); await p.waitForSelector('[data-a=call]', { timeout: 20000 });
