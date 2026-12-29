@@ -310,7 +310,7 @@
     raiseTo = L.canRaise ? (advice.action.type === 'raise' && coach() === 'on' ? advice.action.to : L.minTo) : 0;
   }
   function draw(dealt) {
-    document.body.classList.toggle('replay', !!replay); $('#b-react').hidden = !net || !S.g; if (!net) $('#phrases').hidden = true; $('#b-exit').hidden = !replay; $('#b-exit').textContent = net ? 'Leave table' : daily() ? 'Leave challenge' : 'Leave replay'; $('#b-practice').classList.toggle('dot', S.daily.last !== today());
+    document.body.classList.toggle('replay', !!replay); $('#b-react').hidden = !net || !S.g; drawVoice(); if (!net) $('#phrases').hidden = true; $('#b-exit').hidden = !replay; $('#b-exit').textContent = net ? 'Leave table' : daily() ? 'Leave challenge' : 'Leave replay'; $('#b-practice').classList.toggle('dot', S.daily.last !== today());
     const g = S.g; if (!g) return;
     think();
     document.documentElement.dataset.felt = S.opts.felt; document.body.classList.toggle('four', S.opts.four);
@@ -350,7 +350,7 @@
     put($('#pot'), done ? '' : middle > 0 ? `${A.chips(middle)}<span>Pot ${fmt(P.potOf(g))}</span>` : `<span>Pot ${fmt(P.potOf(g))}</span>`);
     put($('#bets'), g.seats.map((s, i) => { const amt = done ? r.won[i] : s.bet; if (!amt) return ''; const [x, y] = betSpot(i); return `<div class="bet" data-i="${i}" style="left:${x}%;top:${y}%">${A.chips(amt)}<span>${fmt(amt)}</span></div>`; }).join(''));
     if (done && !calm()) document.querySelectorAll('.bet').forEach(el => fly(el, $('#board'), true));
-    drawCoach(); drawActions();
+    drawCoach(); drawActions(); markSeats();
   }
   function fly(el, from) {
     const a = el.getBoundingClientRect(), b = from.getBoundingClientRect();
@@ -823,7 +823,7 @@
   function connect() {
     const me = net, ws = me.ws = new WebSocket(`${NET.replace(/^http/, 'ws')}/t/${me.code}`); let beat = 0, heard = Date.now();
     ws.onopen = () => { ws.send(JSON.stringify({ t: 'join', id: friend.id, name: friend.name })); beat = setInterval(() => { if (Date.now() - heard > 26000) return ws.close(); if (ws.readyState === 1) ws.send('ping'); }, 10000); };
-    ws.onmessage = e => { heard = Date.now(); if (net !== me || me.ws !== ws || e.data === 'pong') return; const m = JSON.parse(e.data); if (m.t === 'state') { me.tries = 0; me.down = false; arrive(m); } else if (m.t === 'say') bubble(m.seat, m.k); else if (m.t === 'none') endTable('There is no table with that code. It may have closed.'); else if (m.t === 'full') endTable('That table is full.'); };
+    ws.onmessage = e => { heard = Date.now(); if (net !== me || me.ws !== ws || e.data === 'pong') return; const m = JSON.parse(e.data); if (m.t === 'state') { me.tries = 0; me.down = false; arrive(m); } else if (m.t === 'say') bubble(m.seat, m.k); else if (m.t === 'voice') gotVoice(m); else if (m.t === 'rtc') gotNote(m); else if (m.t === 'ice') { if (voice) { voice.ice = m.servers; voice.relay = m.relay; } } else if (m.t === 'none') endTable('There is no table with that code. It may have closed.'); else if (m.t === 'full') endTable('That table is full.'); };
     ws.onclose = e => {
       clearInterval(beat); if (net !== me || me.ws !== ws) return;
       if (e.code === 4001) return endTable('This table was opened on another screen.');
@@ -834,7 +834,7 @@
   document.addEventListener('visibilitychange', () => { if (!document.hidden && net && net.down) { clearTimeout(net.retry); net.tries = Math.min(net.tries, 1); connect(); } });
   const sendNet = m => { if (net && net.ws.readyState === 1) net.ws.send(JSON.stringify(m)); };
   function arrive(m) {
-    const was = S.g, g = m.g, d = $('#d-friends'); Object.assign(net, { players: m.players.map(p => ({ ...p, name: safe(p.name) })), host: m.host, on: m.on, bots: m.bots, level: m.level, away: m.away, sent: false, joined: true });
+    const was = S.g, g = m.g, d = $('#d-friends'); Object.assign(net, { players: m.players.map(p => ({ ...p, name: safe(p.name) })), host: m.host, on: m.on, bots: m.bots, level: m.level, away: m.away, sent: false, joined: true }); enterVoice();
     friend.code = net.code; friend.at = Date.now(); keepFriend();
     if (!g) { S.g = null; advice = null; drawClock(0, 1); return lobby(); }
     g.seats.forEach(s => { s.name = safe(s.name); });
@@ -852,15 +852,18 @@
   }
   function lobby() {
     const d = $('#d-friends'), scroll = d.open && d.querySelector('.code') ? d.querySelector('.body').scrollTop : 0, n = net.players.filter(p => p.here && !p.away).length, pals = net.players.filter(p => !p.bot).length;
-    d.innerHTML = top(S.g ? 'Your table' : 'Waiting for players') + `<div class="body"><p class="muted">Table code</p><p class="code">${net.code}</p><div class="row"><button class="btn${n < 2 ? ' red' : ''}" type="button" id="f-share">Invite friends</button>${!S.g && net.host && !net.on ? `<button class="btn${n < 2 ? '' : ' red'}" type="button" id="f-start"${n < 2 ? ' disabled' : ''}>Start</button>` : ''}${net.away ? '<button class="btn cream" type="button" id="f-in">I\'m back</button>' : ''}</div><p id="f-msg" role="status" class="muted" style="margin-top:10px">${net.away ? 'You are sitting out because time ran out twice.' : S.g ? 'Friends who join now play from the next hand.' : net.on ? 'A hand is being played. You join the next one.' : net.host ? n < 2 ? 'You need at least one more player. A computer player counts.' : 'Start when everyone is here.' : 'The host starts the game.'}</p><h3>Players</h3><ul class="people">${net.players.map(p => `<li><span class="mug">${A.person(p.name)}</span><span><b>${esc(p.name)}${p.me ? ' (you)' : ''}</b><small>${[p.host ? 'Host' : '', !p.here ? 'Not connected' : p.away ? 'Sitting out' : '', p.bot ? 'Computer' : ''].filter(Boolean).join('. ')}</small></span><em class="${p.net > 0 ? 'up-n' : p.net < 0 ? 'down-n' : ''}">${p.net ? sign(p.net) : ''}</em></li>`).join('')}</ul>${net.host ? `<h3>Computer players</h3><div id="f-bots">${seg('bots', 'Fill empty seats with', Array.from({ length: 7 - pals }, (_, i) => [i, i || 'None']), Math.min(net.bots, 6 - pals))}${seg(...LEVEL.map((x, i) => i ? x : 'botlevel'), net.level)}</div><p class="muted">${S.g ? 'Changes start with the next hand. ' : ''}A computer player gives up the seat when a friend joins a full table.</p>` : ''}<p class="muted">Everyone starts with 2,000 chips. If you run out, you get 2,000 more, and your score remembers it.</p></div>`;
+    d.innerHTML = top(S.g ? 'Your table' : 'Waiting for players') + `<div class="body"><p class="muted">Table code</p><p class="code">${net.code}</p><div class="row"><button class="btn${n < 2 ? ' red' : ''}" type="button" id="f-share">Invite friends</button>${!S.g && net.host && !net.on ? `<button class="btn${n < 2 ? '' : ' red'}" type="button" id="f-start"${n < 2 ? ' disabled' : ''}>Start</button>` : ''}${net.away ? '<button class="btn cream" type="button" id="f-in">I\'m back</button>' : ''}</div><p id="f-msg" role="status" class="muted" style="margin-top:10px">${net.away ? 'You are sitting out because time ran out twice.' : S.g ? 'Friends who join now play from the next hand.' : net.on ? 'A hand is being played. You join the next one.' : net.host ? n < 2 ? 'You need at least one more player. A computer player counts.' : 'Start when everyone is here.' : 'The host starts the game.'}</p><h3>Players</h3><ul class="people">${net.players.map(p => `<li><span class="mug">${A.person(p.name)}</span><span><b>${esc(p.name)}${p.me ? ' (you)' : ''}</b><small>${[p.host ? 'Host' : '', !p.here ? 'Not connected' : p.away ? 'Sitting out' : '', p.bot ? 'Computer' : '', p.bot ? '' : (x => x ? x.mic ? 'In voice' : 'In voice, mic off' : '')(inCall().find(x => x.name === p.name))].filter(Boolean).join('. ')}</small></span><em class="${p.net > 0 ? 'up-n' : p.net < 0 ? 'down-n' : ''}">${p.net ? sign(p.net) : ''}</em></li>`).join('')}</ul>${voiceBox()}${net.host ? `<h3>Computer players</h3><div id="f-bots">${seg('bots', 'Fill empty seats with', Array.from({ length: 7 - pals }, (_, i) => [i, i || 'None']), Math.min(net.bots, 6 - pals))}${seg(...LEVEL.map((x, i) => i ? x : 'botlevel'), net.level)}</div><p class="muted">${S.g ? 'Changes start with the next hand. ' : ''}A computer player gives up the seat when a friend joins a full table.</p>` : ''}<p class="muted">Everyone starts with 2,000 chips. If you run out, you get 2,000 more, and your score remembers it.</p></div>`;
     $('#f-share').onclick = async () => { const url = invite(), text = `Join my Poker Night table. Code ${net.code}`; try { if (navigator.share) await navigator.share({ text, url }); else { await navigator.clipboard.writeText(url); $('#f-msg').textContent = 'Link copied. Send it to your friends.'; } } catch { /* closed without sharing */ } };
     if ($('#f-bots')) $('#f-bots').onchange = () => sendNet({ t: 'bots', n: +d.querySelector('[name=bots]:checked').value, level: d.querySelector('[name=botlevel]:checked').value });
+    if ($('#v-in')) $('#v-in').onclick = () => { joinVoice(); lobby(); };
+    if ($('#v-mic')) $('#v-mic').onclick = async () => { await toggleMic(); if (net && d.open) lobby(); };
+    if ($('#v-out')) $('#v-out').onclick = () => { stopVoice(); lobby(); };
     if ($('#f-in')) $('#f-in').onclick = () => sendNet({ t: 'in' });
     if ($('#f-start')) $('#f-start').onclick = () => sendNet({ t: 'start' });
     if (!d.open) show(d); else d.querySelector('.body').scrollTop = scroll;
   }
   function endTable(msg) { // back to the player's own game
-    const me = net; if (!me) return; net = null; clearTimeout(me.retry); try { me.ws.close(); } catch { /* already closed */ } drawClock(0, 1);
+    const me = net; if (!me) return; stopVoice(); net = null; clearTimeout(me.retry); try { me.ws.close(); } catch { /* already closed */ } drawClock(0, 1);
     if (msg) { friend.code = ''; keepFriend(); }
     const g = replay.live.g; if ($('#d-friends').open) { S.g = g; $('#d-friends').close(); }
     leave(); if (msg) { document.querySelectorAll('dialog[open]').forEach(d => d.close()); setTimeout(() => friends(msg), 50); }
@@ -881,6 +884,113 @@
     document.querySelector(`.bubble[data-i="${seat}"]`)?.remove(); const el = document.createElement('span'), [x, y] = spot(seat); el.className = 'bubble'; el.dataset.i = seat; el.textContent = PHRASES[k];
     place(el, [Math.max(18, Math.min(82, x)), seat === ME ? 70 : y + (y > 40 ? -13 : 15)]); $('#table').append(el); $('#say').textContent = `${who(seat)}: ${PHRASES[k]}`; setTimeout(() => el.remove(), 3200);
   }
+
+  // ---------- Voice at a friends table ----------
+  // Sound goes from phone to phone, or through Cloudflare's relay when a network blocks that. The online dealer only introduces the phones.
+  const canTalk = !!(window.RTCPeerConnection && navigator.mediaDevices && navigator.mediaDevices.getUserMedia);
+  const MIC = off => `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5 11a7 7 0 0 0 14 0M12 18v3${off ? 'M4 4l16 16' : ''}"/></svg>`;
+  let voice = null; // the call: {mic, track, me, ice, relay, peers, ready, ws}
+  const inCall = () => (net && net.voice) || [];
+  async function openMic(me) { // true when there is a working microphone
+    if (me.opening) return me.opening;
+    return me.opening = (async () => {
+      try {
+        const s = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true } }), track = s.getAudioTracks()[0];
+        if (voice !== me) { track.stop(); return false; }
+        if (me.track) { me.track.onended = null; me.track.stop(); }
+        me.track = track; track.enabled = me.mic; track.onended = () => { if (voice === me && !document.hidden) openMic(me).then(drawVoice); };
+        for (const q of me.peers.values()) if (q.sender) q.sender.replaceTrack(track).catch(() => {});
+        return true;
+      } catch (e) { me.why = e && e.name; return false; } finally { me.opening = null; }
+    })();
+  }
+  const noMic = me => note('Your microphone is off', me.why === 'NotAllowedError' ? 'You can hear your friends, but they cannot hear you. Allow the microphone for this game in your browser or phone settings, then tap Mic off to try again. On an iPhone, closing the game fully and opening it again also makes it ask again.' : 'You can hear your friends, but no working microphone was found. If another app or a phone call is using it, close that and tap Mic off to try again.', [['OK', null]]);
+  async function joinVoice() {
+    if (!net || voice || !canTalk) return;
+    const me = voice = { mic: true, track: null, peers: new Map(), me: null };
+    try { if (navigator.audioSession) navigator.audioSession.type = 'play-and-record'; } catch { /* older phones decide by themselves */ }
+    drawVoice(); awake(); const ok = await openMic(me); if (voice !== me) return;
+    if (!ok) { me.mic = false; noMic(me); }
+    me.ready = true; me.watch = setInterval(listen, 200); me.renew = setInterval(() => { me.ws = null; enterVoice(true); }, 4.5 * 3600e3); enterVoice(); drawVoice();
+  }
+  function enterVoice(again) { // also after the connection to the dealer was lost and found
+    if (!voice || !voice.ready || !net || !net.joined || net.ws.readyState !== 1 || voice.ws === net.ws) return;
+    if (again) sendNet({ t: 'voice', on: false }); voice.ws = net.ws; sendNet({ t: 'voice', on: true, mic: voice.mic });
+  }
+  function stopVoice() {
+    const me = voice; if (!me) return; voice = null; sendNet({ t: 'voice', on: false }); clearInterval(me.watch); clearInterval(me.renew);
+    [...me.peers.values()].forEach(q => hang(q, me)); if (me.track) { me.track.onended = null; me.track.stop(); } if (me.lock) me.lock.release().catch(() => {});
+    try { if (navigator.audioSession) navigator.audioSession.type = 'auto'; } catch { /* nothing to reset */ } drawVoice();
+  }
+  async function awake() { const me = voice; try { const l = await navigator.wakeLock.request('screen'); if (voice === me && me) me.lock = l; else l.release(); } catch { /* the screen may go dark */ } } // a dark screen would end the call
+  async function toggleMic() {
+    const me = voice; if (!me || !me.ready) return;
+    if (me.tap) return hearAll();
+    if (!me.mic && (!me.track || me.track.readyState === 'ended') && !(await openMic(me))) { if (voice === me) noMic(me); return; }
+    if (voice !== me) return; me.mic = !me.mic; if (me.track) me.track.enabled = me.mic; sendNet({ t: 'voice', on: true, mic: me.mic }); drawVoice();
+  }
+  function hearAll() { if (voice) { voice.tap = false; for (const q of voice.peers.values()) hear(q); drawVoice(); } }
+  const hear = q => { if (q.el.srcObject) q.el.play().catch(e => { if (voice && e.name === 'NotAllowedError') { voice.tap = true; drawVoice(); } }); };
+  function gotVoice(m) {
+    net.voice = m.list.map(x => ({ ...x, name: safe(x.name) }));
+    if (voice && m.me && voice.ws === net.ws) {
+      if (voice.me !== m.me) { [...voice.peers.values()].forEach(q => hang(q)); voice.me = m.me; }
+      for (const q of [...voice.peers.values()]) if (!m.list.some(x => x.v === q.v)) hang(q);
+      for (const x of m.list) if (x.v !== voice.me && !voice.peers.has(x.v)) meet(x.v);
+    }
+    drawVoice(); if ($('#d-friends').open && $('#d-friends .code')) lobby();
+  }
+  function hang(q, me = voice) { clearTimeout(q.fix); q.gone = true; me.peers.delete(q.v); q.pc.onconnectionstatechange = q.pc.onicecandidate = q.pc.ontrack = null; q.pc.close(); q.el.srcObject = null; }
+  function meet(v) { // of each pair, the one whose name sorts first makes the offers, so they never cross
+    const me = voice, pc = new RTCPeerConnection({ iceServers: me.ice || [] }), q = { v, pc, first: me.me < v, wait: [], n: 0, tries: 0, last: 0, el: document.createElement('audio'), chain: Promise.resolve() }; me.peers.set(v, q);
+    q.el.autoplay = true; q.el.setAttribute('playsinline', '');
+    pc.ontrack = e => { q.el.srcObject = new MediaStream([e.track]); hear(q); };
+    pc.onicecandidate = e => { if (e.candidate) sendNet({ t: 'rtc', to: v, d: { ice: e.candidate } }); };
+    pc.onconnectionstatechange = () => { const s = pc.connectionState; clearTimeout(q.fix); if (s === 'connected') q.tries = 0; else if (s === 'failed') heal(q, 300); else if (s === 'disconnected') heal(q, 4000); drawVoice(); if ($('#d-friends').open && $('#d-friends .code')) lobby(); };
+    if (q.first) { q.sender = pc.addTransceiver('audio', { direction: 'sendrecv' }).sender; if (me.track) q.sender.replaceTrack(me.track).catch(() => {}); offer(q); }
+  }
+  function heal(q, ms) { // phones change networks: look for a new way, less and less often
+    clearTimeout(q.fix); q.fix = setTimeout(() => { if (q.gone || q.pc.connectionState === 'connected') return; q.tries++; if (q.first) offer(q, true); else sendNet({ t: 'rtc', to: q.v, d: { again: 1 } }); heal(q, Math.min(60000, 8000 * 1.6 ** q.tries)); }, ms);
+  }
+  const offer = (q, iceRestart = false) => step(q, async () => { const n = ++q.n; await q.pc.setLocalDescription(await q.pc.createOffer({ iceRestart })); sendNet({ t: 'rtc', to: q.v, d: { sdp: q.pc.localDescription.sdp, type: 'offer', n } }); });
+  const step = (q, f) => { q.chain = q.chain.then(() => q.gone ? 0 : f()).catch(e => { if (!q.gone) console.warn('voice', e.message); }); };
+  function gotNote(m) {
+    const q = voice && voice.peers.get(m.from), d = m.d; if (!q) return;
+    step(q, async () => {
+      const pc = q.pc;
+      if (d.again) { if (q.first && pc.connectionState !== 'connected') offer(q, true); return; }
+      if (d.ice) { if (pc.remoteDescription) await pc.addIceCandidate(d.ice); else q.wait.push(d.ice); return; }
+      if (d.type === 'offer' && !q.first) {
+        await pc.setRemoteDescription({ type: 'offer', sdp: d.sdp });
+        if (!q.sender) { const t = pc.getTransceivers()[0]; t.direction = 'sendrecv'; q.sender = t.sender; if (voice && voice.track) await q.sender.replaceTrack(voice.track); }
+        await pc.setLocalDescription(await pc.createAnswer()); sendNet({ t: 'rtc', to: q.v, d: { sdp: pc.localDescription.sdp, type: 'answer', n: d.n } });
+      } else if (d.type === 'answer' && q.first && d.n === q.n && pc.signalingState === 'have-local-offer') await pc.setRemoteDescription({ type: 'answer', sdp: d.sdp });
+      for (const c of q.wait.splice(0)) await pc.addIceCandidate(c).catch(() => {});
+    });
+  }
+  function listen() { // who is talking right now
+    if (!voice) return; const now = performance.now();
+    for (const q of voice.peers.values()) { const r = q.pc.getReceivers()[0], s = r && r.getSynchronizationSources ? r.getSynchronizationSources()[0] : null; if (s && s.audioLevel > 0.015) q.last = now; }
+    markSeats();
+  }
+  function markSeats() {
+    const g = S.g; if (!g) return; const now = performance.now(), els = document.querySelectorAll('#seats .seat');
+    g.seats.forEach((s, i) => { const el = els[i], x = net && i !== ME && inCall().find(c => c.name === s.name), q = x && voice && voice.peers.get(x.v); if (!el) return; el.classList.toggle('voice', !!x); el.classList.toggle('hush', !!x && !x.mic); el.classList.toggle('talk', !!(q && x.mic && q.last && now - q.last < 500)); });
+  }
+  function drawVoice() {
+    const b = $('#b-voice'), n = inCall().length; b.hidden = !net || !S.g || !canTalk; markSeats(); if (b.hidden) return;
+    const t = !voice ? n ? `Join voice (${n})` : 'Voice' : !voice.ready ? 'Joining' : voice.tap ? 'Tap to hear' : voice.mic ? 'Mic on' : 'Mic off', h = MIC(voice && voice.ready && !voice.mic) + `<span>${t}</span>`;
+    if (b.innerHTML !== h) b.innerHTML = h; b.classList.toggle('on', !!(voice && voice.ready && voice.mic));
+  }
+  function voiceBox() { // the part in the table window
+    if (!canTalk) return ''; const l = inCall(), far = voice ? l.filter(x => { const q = voice.peers.get(x.v); return q && q.pc.connectionState !== 'connected'; }) : [];
+    return `<h3>Voice</h3><p id="v-state" role="status">${!voice ? l.length ? `In the call: ${esc(l.map(x => x.name).join(', '))}.` : 'Talk with everyone at the table while you play.' : !voice.ready ? 'Waiting for your microphone.' : far.length ? `Connecting to ${esc(far.map(x => x.name).join(', '))}.` : l.length < 2 ? 'You are in the call. Friends can join it from here.' : 'You are in the call.'}</p><div class="row">${voice ? `<button class="btn cream" type="button" id="v-mic">${voice.tap ? 'Tap to hear' : voice.mic ? 'Turn mic off' : 'Turn mic on'}</button><button class="btn" type="button" id="v-out">Leave voice</button>` : '<button class="btn cream" type="button" id="v-in">Join voice</button>'}</div>${voice && voice.ice ? `<p class="muted">${voice.relay ? 'The relay is ready for phones that cannot connect directly.' : 'The relay is not set up yet, so some phones may not connect.'} Voices are encrypted and never recorded.</p>` : ''}`;
+  }
+  $('#b-voice').onclick = () => voice ? toggleMic() : joinVoice();
+  document.addEventListener('visibilitychange', () => { // phones stop the microphone when the game is not on screen
+    const me = voice; if (!me || document.hidden) return; awake(); hearAll();
+    setTimeout(() => { if (voice === me && me.track && (me.track.muted || me.track.readyState === 'ended')) openMic(me).then(drawVoice); }, 700);
+  });
 
   // ---------- Online save ----------
   // The online copy is the main one. The device keeps a working copy, so the game also runs without internet,

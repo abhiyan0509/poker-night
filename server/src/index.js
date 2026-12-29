@@ -46,6 +46,20 @@ export class Save extends DurableObject {
   async wipe() { await this.ctx.storage.deleteAll(); }
 }
 
+// How two phones can reach each other: directly (stun), or through Cloudflare's relay (turn) when a network blocks that.
+// The relay needs a key, kept as the secrets TURN_KEY_ID and TURN_KEY_API_TOKEN. Players only get a pass that ends after six hours.
+const DIRECT = [{ urls: ['stun:stun.cloudflare.com:3478'] }], PASS = 6 * 3600;
+async function relay(env, passes, id) {
+  const old = passes.get(id); if (old && old.until > Date.now()) return old.ice;
+  const key = (env.TURN_KEY_ID || '').trim(), token = (env.TURN_KEY_API_TOKEN || '').trim(); if (!key || !token) return { servers: DIRECT, relay: false };
+  try {
+    const a = await fetch(`${env.TURN_API || 'https://rtc.live.cloudflare.com'}/v1/turn/keys/${encodeURIComponent(key)}/credentials/generate-ice-servers`, { method: 'POST', headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' }, body: JSON.stringify({ ttl: PASS }), signal: AbortSignal.timeout(6000) });
+    if (!a.ok) throw new Error('status ' + a.status);
+    const ice = { servers: (await a.json()).iceServers, relay: true }; if (!Array.isArray(ice.servers)) throw new Error('no servers');
+    passes.set(id, { ice, until: Date.now() + 3600e3 }); return ice;
+  } catch (e) { console.error('Voice relay refused:', e.message); return { servers: DIRECT, relay: false }; }
+}
+
 export class Table extends DurableObject {
   constructor(ctx, env) {
     super(ctx, env);
@@ -65,9 +79,12 @@ export class Table extends DurableObject {
     return new Response(null, { status: 101, webSocket: client });
   }
   async webSocketMessage(ws, text) {
-    if (!this.r || typeof text !== 'string' || text.length > 500) return;
+    if (!this.r || typeof text !== 'string' || text.length > 16000) return;
     let m; try { m = JSON.parse(text); } catch { return; }
     const now = Date.now(), a = ws.deserializeAttachment() || {};
+    if (m?.t === 'rtc') return this.pass(ws, a, m, now);
+    if (!m || text.length > 500) return;
+    if (m.t === 'voice') return this.voice(ws, a, m);
     if (m.t === 'join') {
       if (typeof m.id !== 'string' || !/^[\w-]{16,64}$/.test(m.id) || a.id) return;
       const no = R.join(this.r, m.id, m.name); if (no) { ws.send('{"t":"full"}'); return ws.close(4003, 'Full'); }
@@ -81,13 +98,38 @@ export class Table extends DurableObject {
     else if (m.t === 'in') R.sitIn(this.r, a.id);
     else if (m.t === 'leave') { R.gone(this.r, a.id, now, true); ws.serializeAttachment({ ...a, old: true }); ws.close(1000, 'Bye'); }
     else return;
-    await this.save(); this.tell();
+    await this.save(); this.tell(); if (m.t === 'join' || a.v) this.voices();
+  }
+  // ---------- Voice ----------
+  // The players' phones talk to each other. This only introduces them: who is in the call, and the notes phones swap to find a way
+  // to each other. Nothing said passes through here. Each call gets a new random name (v), because a player's id must stay secret.
+  live() { return this.ctx.getWebSockets().map(ws => [ws, ws.deserializeAttachment()]).filter(([, a]) => a?.id && !a.old); }
+  voices() {
+    const all = this.live(), list = all.filter(([, a]) => a.v).map(([, a]) => ({ v: a.v, mic: !!a.mic, name: this.r.players.find(p => p.id === a.id)?.name || '' }));
+    for (const [ws, a] of all) try { ws.send(JSON.stringify({ t: 'voice', me: a.v || null, list })); } catch { /* closing */ }
+  }
+  async voice(ws, a, m) {
+    if (!a.id || a.old) return;
+    this.asking ??= new WeakMap(); const mine = {}; this.asking.set(ws, mine);
+    if (!m.on) { if (a.v) { ws.serializeAttachment({ ...a, v: undefined }); this.voices(); } return; }
+    if (!a.v) {
+      const ice = await relay(this.env, this.ices ??= new Map(), a.id); a = ws.deserializeAttachment(); // may have left, or changed their mind, meanwhile
+      if (!this.r || this.asking.get(ws) !== mine || a.old || a.v) return;
+      a.v = [...crypto.getRandomValues(new Uint8Array(8))].map(x => x.toString(16).padStart(2, '0')).join('');
+      try { ws.send(JSON.stringify({ t: 'ice', ...ice })); } catch { return; }
+    }
+    ws.serializeAttachment({ ...a, mic: !!m.mic }); this.voices();
+  }
+  pass(ws, a, m, now) {
+    if (!a.v || a.old || typeof m.to !== 'string' || !m.d || typeof m.d !== 'object') return;
+    this.sent ??= new WeakMap(); let n = this.sent.get(ws); if (!n || now - n.at > 10000) this.sent.set(ws, n = { at: now, k: 0 }); if (++n.k > 400) return;
+    const to = this.live().find(([, b]) => b.v === m.to); if (to) try { to[0].send(JSON.stringify({ t: 'rtc', from: a.v, d: m.d })); } catch { /* closing */ }
   }
   async webSocketClose(ws) { await this.drop(ws); }
   async webSocketError(ws) { await this.drop(ws); }
   async drop(ws) {
     const a = ws.deserializeAttachment(); if (!this.r || !a?.id || a.old) return;
-    ws.serializeAttachment({ ...a, old: true }); R.gone(this.r, a.id, Date.now(), false); await this.save(); this.tell();
+    ws.serializeAttachment({ ...a, old: true }); R.gone(this.r, a.id, Date.now(), false); await this.save(); this.tell(); if (a.v) this.voices();
   }
   async alarm() {
     if (!this.r) return;
